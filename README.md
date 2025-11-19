@@ -9,6 +9,8 @@ Zero-dependency Go rate limiter library with multiple algorithm implementations.
 - **Thread-Safe**: Safe for concurrent use across multiple goroutines
 - **Flexible API**: Support for blocking and non-blocking operations
 - **High Performance**: Optimized for low latency and high throughput
+- **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber, and Chi
+- **Per-Client Rate Limiting**: Support for per-IP, per-API-key, and custom key strategies
 
 ## Installation
 
@@ -198,30 +200,152 @@ if limiter.AllowN(10) {
 }
 ```
 
-## HTTP Middleware Example
+## HTTP Middleware
+
+### Basic Middleware (net/http)
 
 ```go
-func RateLimitMiddleware(limiter kazrl.RateLimiter) func(http.Handler) http.Handler {
-    return func(next http.Handler) http.Handler {
-        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-            if !limiter.Allow() {
-                http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
-                return
-            }
-            next.ServeHTTP(w, r)
-        })
-    }
+import (
+    "net/http"
+    "github.com/Makennsky/kazrl"
+    "github.com/Makennsky/kazrl/middleware"
+)
+
+func main() {
+    // Create rate limiter
+    limiter := kazrl.NewTokenBucket(100, 200) // 100 req/s, burst 200
+
+    // Apply middleware
+    rateLimitMiddleware := middleware.HTTP(limiter)
+
+    handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Write([]byte("OK"))
+    })
+
+    http.Handle("/api/", rateLimitMiddleware(handler))
+    http.ListenAndServe(":8080", nil)
+}
+```
+
+### Per-IP Rate Limiting
+
+```go
+// Each IP gets its own rate limiter
+rateLimitMiddleware := middleware.HTTPWithKeyFunc(
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(10, 20) // 10 req/s per IP
+    },
+    middleware.KeyByIP, // Extract key from IP address
+)
+
+http.Handle("/api/", rateLimitMiddleware(handler))
+```
+
+### Per-API-Key Rate Limiting
+
+```go
+// Each API key gets its own rate limiter
+rateLimitMiddleware := middleware.HTTPWithKeyFunc(
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(100, 200) // 100 req/s per API key
+    },
+    middleware.KeyByAPIKey, // Extract key from Authorization header
+)
+
+http.Handle("/api/", rateLimitMiddleware(handler))
+```
+
+### Custom Key Function
+
+```go
+// Custom key: combine IP and endpoint
+customKeyFunc := func(r *http.Request) string {
+    return middleware.KeyByIP(r) + ":" + r.URL.Path
 }
 
-// Usage
-limiter := kazrl.New(kazrl.Config{
-    Algorithm: kazrl.TokenBucket,
-    Rate:      100,  // 100 requests per second
-    Burst:     20,   // Allow bursts up to 20
-})
+rateLimitMiddleware := middleware.HTTPWithKeyFunc(
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(5, 10) // 5 req/s per IP+endpoint
+    },
+    customKeyFunc,
+)
 
-mux := http.NewServeMux()
-mux.Handle("/api/", RateLimitMiddleware(limiter)(apiHandler))
+http.Handle("/api/", rateLimitMiddleware(handler))
+```
+
+### Framework-Specific Middleware
+
+#### Gin
+
+```go
+import "github.com/Makennsky/kazrl/middleware"
+
+r := gin.Default()
+
+// Global rate limit
+limiter := kazrl.NewTokenBucket(100, 200)
+r.Use(middleware.Gin(limiter))
+
+// Per-IP rate limit
+r.Use(middleware.GinWithKeyFunc(
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(10, 20)
+    },
+    middleware.GinKeyByIP,
+))
+```
+
+#### Echo
+
+```go
+import "github.com/Makennsky/kazrl/middleware"
+
+e := echo.New()
+
+limiter := kazrl.NewTokenBucket(100, 200)
+e.Use(middleware.Echo(limiter))
+```
+
+#### Fiber
+
+```go
+import "github.com/Makennsky/kazrl/middleware"
+
+app := fiber.New()
+
+limiter := kazrl.NewTokenBucket(100, 200)
+app.Use(middleware.Fiber(limiter))
+```
+
+#### Chi
+
+```go
+import "github.com/Makennsky/kazrl/middleware"
+
+r := chi.NewRouter()
+
+limiter := kazrl.NewTokenBucket(100, 200)
+r.Use(middleware.Chi(limiter))
+```
+
+### Multi-Layer Rate Limiting
+
+```go
+// Global limit: 1000 req/s across all clients
+globalLimiter := kazrl.NewTokenBucket(1000, 2000)
+globalMiddleware := middleware.HTTP(globalLimiter)
+
+// Per-IP limit: 10 req/s per client
+perIPMiddleware := middleware.HTTPWithKeyFunc(
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(10, 20)
+    },
+    middleware.KeyByIP,
+)
+
+// Apply both layers
+handler := globalMiddleware(perIPMiddleware(yourHandler))
+http.Handle("/api/", handler)
 ```
 
 ## Per-User Rate Limiting

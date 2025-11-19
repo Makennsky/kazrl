@@ -1,4 +1,4 @@
-# kazrl - Kazakhstan Rate Limiter
+# kazrl - Rate Limiter
 
 Zero-dependency Go rate limiter library with multiple algorithm implementations.
 

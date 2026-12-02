@@ -1,6 +1,12 @@
-# kazrl - Rate Limiter
+# kazrl
 
-Zero-dependency Go rate limiter library with multiple algorithm implementations.
+[![Go Reference](https://pkg.go.dev/badge/github.com/Makennsky/kazrl.svg)](https://pkg.go.dev/github.com/Makennsky/kazrl)
+[![Test](https://github.com/Makennsky/kazrl/actions/workflows/test.yml/badge.svg)](https://github.com/Makennsky/kazrl/actions/workflows/test.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/Makennsky/kazrl)](https://goreportcard.com/report/github.com/Makennsky/kazrl)
+[![Release](https://img.shields.io/github/v/release/Makennsky/kazrl)](https://github.com/Makennsky/kazrl/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding window behind one interface, with middleware for net/http, Gin, Echo, Fiber and Chi.
 
 ## Features
 

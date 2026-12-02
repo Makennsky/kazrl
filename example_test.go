@@ -14,8 +14,8 @@ import (
 func Example_basicUsage() {
 	limiter := kazrl.New(kazrl.Config{
 		Algorithm: kazrl.TokenBucket,
-		Rate:      2,  // 2 requests per second
-		Burst:     5,  // allow burst of 5
+		Rate:      2, // 2 requests per second
+		Burst:     5, // allow burst of 5
 	})
 
 	// Simulate 10 requests
@@ -151,7 +151,7 @@ func Example_perUserRateLimiting() {
 
 // Example comparing different algorithms
 func Example_algorithmComparison() {
-	rate := 5.0  // 5 requests per second
+	rate := 5.0 // 5 requests per second
 	burst := 10
 
 	tb := kazrl.NewTokenBucket(rate, burst)

@@ -13,10 +13,10 @@ import (
 type leakyBucket struct {
 	mu sync.Mutex
 
-	rate         float64      // requests per second (leak rate)
-	capacity     int          // maximum queue size
+	rate         float64       // requests per second (leak rate)
+	capacity     int           // maximum queue size
 	queued       int           // requests in the bucket, never more than capacity unless reserved
-	lastLeak     time.Time    // last time we processed (leaked) a request
+	lastLeak     time.Time     // last time we processed (leaked) a request
 	leakInterval time.Duration // time between processing requests
 }
 

@@ -1,0 +1,53 @@
+name: Release
+
+# Once Test passes on master, release what was merged: a patch version by
+# default, minor or major when the merged pull request carries the
+# release:minor or release:major label. Changes outside the library's Go code
+# release nothing.
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency: release
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*' "$SHA")
+          if [ -z "$(git diff --name-only "$last" "$SHA" -- '*.go' go.mod go.sum ':(exclude)frameworktest')" ]; then
+            echo "No library code changed since $last, nothing to release."
+            exit 0
+          fi
+
+          labels=" $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[].labels[].name] | join(" ")') "
+          IFS=. read -r major minor patch <<< "${last#v}"
+          case "$labels" in
+            *" release:major "*) next="v$((major + 1)).0.0" ;;
+            *" release:minor "*) next="v$major.$((minor + 1)).0" ;;
+            *) next="v$major.$minor.$((patch + 1))" ;;
+          esac
+
+          gh release create "$next" --repo "$REPO" --target "$SHA" --title "$next" --generate-notes
+          # Ask the Go proxy for the version, so go get and pkg.go.dev see it now.
+          # The module path comes from go.mod: its case need not match the owner's.
+          module=$(awk '/^module /{print $2}' go.mod)
+          cd "$(mktemp -d)" && GOPROXY=https://proxy.golang.org go list -m "$module@$next"

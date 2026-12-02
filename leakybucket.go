@@ -15,7 +15,7 @@ type leakyBucket struct {
 
 	rate         float64      // requests per second (leak rate)
 	capacity     int          // maximum queue size
-	queue        []time.Time  // queue of pending requests
+	queued       int           // requests in the bucket, never more than capacity unless reserved
 	lastLeak     time.Time    // last time we processed (leaked) a request
 	leakInterval time.Duration // time between processing requests
 }
@@ -34,7 +34,6 @@ func NewLeakyBucket(rate float64, capacity int) RateLimiter {
 	return &leakyBucket{
 		rate:         rate,
 		capacity:     capacity,
-		queue:        make([]time.Time, 0, capacity),
 		lastLeak:     time.Now(),
 		leakInterval: time.Duration(float64(time.Second) / rate),
 	}
@@ -47,11 +46,7 @@ func (lb *leakyBucket) leak(now time.Time) {
 	leaksCount := int(elapsed / lb.leakInterval)
 
 	if leaksCount > 0 {
-		if leaksCount >= len(lb.queue) {
-			lb.queue = lb.queue[:0]
-		} else {
-			lb.queue = lb.queue[leaksCount:]
-		}
+		lb.queued = max(lb.queued-leaksCount, 0)
 		lb.lastLeak = lb.lastLeak.Add(time.Duration(leaksCount) * lb.leakInterval)
 	}
 }
@@ -69,10 +64,8 @@ func (lb *leakyBucket) AllowN(n int) bool {
 	now := time.Now()
 	lb.leak(now)
 
-	if len(lb.queue)+n <= lb.capacity {
-		for i := 0; i < n; i++ {
-			lb.queue = append(lb.queue, now)
-		}
+	if lb.queued+n <= lb.capacity {
+		lb.queued += n
 		return true
 	}
 	return false
@@ -106,8 +99,8 @@ func (lb *leakyBucket) Reserve() time.Duration {
 	return lb.ReserveN(1)
 }
 
-// ReserveN returns the duration to wait before n requests should be allowed.
-// Returns 0 if the requests can be served immediately.
+// ReserveN queues n requests and returns the duration to wait until enough
+// requests ahead of them have leaked. Returns 0 if they fit right away.
 func (lb *leakyBucket) ReserveN(n int) time.Duration {
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
@@ -115,17 +108,22 @@ func (lb *leakyBucket) ReserveN(n int) time.Duration {
 	now := time.Now()
 	lb.leak(now)
 
-	// Check if we have space
-	if len(lb.queue)+n <= lb.capacity {
-		for i := 0; i < n; i++ {
-			lb.queue = append(lb.queue, now)
-		}
+	itemsToLeak := lb.queued + n - lb.capacity
+	lb.queued += n
+	if itemsToLeak <= 0 {
 		return 0
 	}
 
-	// Calculate wait time: need to wait for enough items to leak
-	itemsToLeak := len(lb.queue) + n - lb.capacity
-	waitDuration := lb.leakInterval * time.Duration(itemsToLeak)
+	// leak keeps lastLeak within one interval of now, so this is when the
+	// itemsToLeak-th request ahead of ours leaves the queue.
+	return lb.lastLeak.Add(time.Duration(itemsToLeak) * lb.leakInterval).Sub(now)
+}
 
-	return waitDuration
+// Idle reports whether the queue has drained.
+func (lb *leakyBucket) Idle() bool {
+	lb.mu.Lock()
+	defer lb.mu.Unlock()
+
+	lb.leak(time.Now())
+	return lb.queued == 0
 }

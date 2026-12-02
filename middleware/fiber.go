@@ -1,25 +1,31 @@
 package middleware
 
 import (
+	"net/http"
+
 	"github.com/Makennsky/kazrl"
 )
 
-// FiberContext defines the minimal interface needed from fiber.Ctx
-type FiberContext interface {
-	Status(status int) FiberContext
-	JSON(data interface{}) error
+// FiberContext is the part of *fiber.Ctx (Fiber v2) or fiber.Ctx (Fiber v3)
+// the Fiber middleware uses; C is that context type itself.
+type FiberContext[C any] interface {
+	Status(status int) C
+	JSON(data any, ctype ...string) error
 	IP() string
-	Get(key string) string
-	Path() string
-	Method() string
+	Get(key string, defaultValue ...string) string
+	Path(override ...string) string
 	Next() error
 }
 
-// Fiber creates a rate limiter middleware for Fiber framework.
-func Fiber(limiter kazrl.RateLimiter) func(FiberContext) error {
-	return func(c FiberContext) error {
+// Fiber creates a rate limiter middleware for Fiber. H must be fiber.Handler:
+// app.Use accepts no other function type.
+//
+//	app.Use(middleware.Fiber[*fiber.Ctx, fiber.Handler](limiter)) // v2
+//	app.Use(middleware.Fiber[fiber.Ctx, fiber.Handler](limiter))  // v3
+func Fiber[C FiberContext[C], H ~func(C) error](limiter kazrl.RateLimiter) H {
+	return func(c C) error {
 		if !limiter.Allow() {
-			return c.Status(429).JSON(map[string]string{
+			return c.Status(http.StatusTooManyRequests).JSON(map[string]string{
 				"error": "Rate limit exceeded",
 			})
 		}
@@ -27,16 +33,15 @@ func Fiber(limiter kazrl.RateLimiter) func(FiberContext) error {
 	}
 }
 
-// FiberWithKeyFunc creates a per-client rate limiter middleware for Fiber.
-func FiberWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(FiberContext) string) func(FiberContext) error {
+// FiberWithKeyFunc creates a per-client rate limiter middleware for Fiber:
+//
+//	app.Use(middleware.FiberWithKeyFunc[*fiber.Ctx, fiber.Handler](factory, middleware.FiberKeyByIP))
+func FiberWithKeyFunc[C FiberContext[C], H ~func(C) error](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) H {
 	limiters := NewLimiterMap(limiterFactory)
 
-	return func(c FiberContext) error {
-		key := keyFunc(c)
-		limiter := limiters.Get(key)
-
-		if !limiter.Allow() {
-			return c.Status(429).JSON(map[string]string{
+	return func(c C) error {
+		if !limiters.Get(keyFunc(c)).Allow() {
+			return c.Status(http.StatusTooManyRequests).JSON(map[string]string{
 				"error": "Rate limit exceeded",
 			})
 		}
@@ -44,19 +49,20 @@ func FiberWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(Fibe
 	}
 }
 
-// FiberKeyByIP extracts client IP from Fiber context.
-func FiberKeyByIP(c FiberContext) string {
+// FiberKeyByIP keys a request by Fiber's IP: the connection's peer, unless
+// the app's ProxyHeader config makes Fiber read a header.
+func FiberKeyByIP[C FiberContext[C]](c C) string {
 	return c.IP()
 }
 
 // FiberKeyByPath extracts request path from Fiber context.
-func FiberKeyByPath(c FiberContext) string {
+func FiberKeyByPath[C FiberContext[C]](c C) string {
 	return c.Path()
 }
 
 // FiberKeyByHeader creates a key extractor for Fiber that uses a specific header.
-func FiberKeyByHeader(headerName string) func(FiberContext) string {
-	return func(c FiberContext) string {
+func FiberKeyByHeader[C FiberContext[C]](headerName string) func(C) string {
+	return func(c C) string {
 		return c.Get(headerName)
 	}
 }

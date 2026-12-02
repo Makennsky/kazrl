@@ -9,7 +9,7 @@ Zero-dependency Go rate limiter library with multiple algorithm implementations.
 - **Thread-Safe**: Safe for concurrent use across multiple goroutines
 - **Flexible API**: Support for blocking and non-blocking operations
 - **High Performance**: Optimized for low latency and high throughput
-- **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber, and Chi
+- **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber v2 and v3, and Chi, tested against the real frameworks
 - **Per-Client Rate Limiting**: Support for per-IP, per-API-key, and custom key strategies
 
 ## Installation
@@ -81,12 +81,12 @@ limiter := kazrl.NewLeakyBucket(10, 5) // 10 req/sec, queue capacity of 5
 
 ### Sliding Window
 
-The Sliding Window algorithm tracks requests within a sliding time window and limits the total number of requests within that window. Provides more accurate rate limiting compared to fixed windows.
+The Sliding Window is a sliding log: it keeps the timestamp of every request admitted in the last window of `burst / rate` seconds and admits at most `burst` requests in any such window. All of them may arrive at once.
 
 **Best for**: Accurate rate limiting without edge cases of fixed time windows.
 
 ```go
-limiter := kazrl.NewSlidingWindow(10, 5) // 10 req/sec, max 5 in window
+limiter := kazrl.NewSlidingWindow(10, 5) // at most 5 requests in any 0.5s
 ```
 
 **Characteristics**:
@@ -241,6 +241,14 @@ rateLimitMiddleware := middleware.HTTPWithKeyFunc(
 http.Handle("/api/", rateLimitMiddleware(handler))
 ```
 
+`KeyByIP` uses the address of the peer that opened the connection and ignores `X-Forwarded-For` and `X-Real-IP`: any client can set them. Behind a reverse proxy or load balancer, name the proxies, and the key becomes the first address one of them saw:
+
+```go
+middleware.KeyByIPBehindProxies(netip.MustParsePrefix("10.0.0.0/8"))
+```
+
+A limiter that is back in its initial state is dropped from the per-key map, at most once a minute, so the map holds only the keys seen within about one window.
+
 ### Per-API-Key Rate Limiting
 
 ```go
@@ -254,6 +262,8 @@ rateLimitMiddleware := middleware.HTTPWithKeyFunc(
 
 http.Handle("/api/", rateLimitMiddleware(handler))
 ```
+
+A request without an API key is limited by its `KeyByIP` address, so anonymous clients do not share one limiter.
 
 ### Custom Key Function
 
@@ -284,16 +294,18 @@ r := gin.Default()
 
 // Global rate limit
 limiter := kazrl.NewTokenBucket(100, 200)
-r.Use(middleware.Gin(limiter))
+r.Use(middleware.Gin[*gin.Context](limiter))
 
 // Per-IP rate limit
 r.Use(middleware.GinWithKeyFunc(
     func() kazrl.RateLimiter {
         return kazrl.NewTokenBucket(10, 20)
     },
-    middleware.GinKeyByIP,
+    middleware.GinKeyByIP[*gin.Context],
 ))
 ```
+
+`GinKeyByIP` uses gin's `ClientIP`, which trusts `X-Forwarded-For` from every peer until you call `r.SetTrustedProxies`.
 
 #### Echo
 
@@ -303,8 +315,18 @@ import "github.com/Makennsky/kazrl/middleware"
 e := echo.New()
 
 limiter := kazrl.NewTokenBucket(100, 200)
-e.Use(middleware.Echo(limiter))
+e.Use(middleware.Echo[echo.Context, echo.HandlerFunc](limiter))
+
+// Per-IP rate limit
+e.Use(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](
+    func() kazrl.RateLimiter {
+        return kazrl.NewTokenBucket(10, 20)
+    },
+    middleware.EchoKeyByIP,
+))
 ```
+
+`EchoKeyByIP` uses echo's `RealIP`, which reads `X-Forwarded-For` and `X-Real-IP` from every peer until you set `e.IPExtractor`.
 
 #### Fiber
 
@@ -314,8 +336,10 @@ import "github.com/Makennsky/kazrl/middleware"
 app := fiber.New()
 
 limiter := kazrl.NewTokenBucket(100, 200)
-app.Use(middleware.Fiber(limiter))
+app.Use(middleware.Fiber[*fiber.Ctx, fiber.Handler](limiter)) // Fiber v3: [fiber.Ctx, fiber.Handler]
 ```
+
+The second type argument must be `fiber.Handler`: `app.Use` accepts no other function type.
 
 #### Chi
 
@@ -343,67 +367,58 @@ perIPMiddleware := middleware.HTTPWithKeyFunc(
     middleware.KeyByIP,
 )
 
-// Apply both layers
-handler := globalMiddleware(perIPMiddleware(yourHandler))
+// Apply both layers. Per-IP goes first, so a client it blocks
+// never spends the global budget.
+handler := perIPMiddleware(globalMiddleware(yourHandler))
 http.Handle("/api/", handler)
 ```
 
 ## Per-User Rate Limiting
 
 ```go
-type UserRateLimiter struct {
-    limiters sync.Map
-    rate     float64
-    burst    int
-}
+userLimiters := middleware.NewLimiterMap(func() kazrl.RateLimiter {
+    return kazrl.NewTokenBucket(10, 5)
+})
 
-func NewUserRateLimiter(rate float64, burst int) *UserRateLimiter {
-    return &UserRateLimiter{
-        rate:  rate,
-        burst: burst,
-    }
-}
-
-func (u *UserRateLimiter) GetLimiter(userID string) kazrl.RateLimiter {
-    limiter, ok := u.limiters.Load(userID)
-    if !ok {
-        limiter = kazrl.NewTokenBucket(u.rate, u.burst)
-        u.limiters.Store(userID, limiter)
-    }
-    return limiter.(kazrl.RateLimiter)
-}
-
-// Usage
-userLimiter := NewUserRateLimiter(10, 5)
-limiter := userLimiter.GetLimiter(userID)
-if !limiter.Allow() {
+if !userLimiters.Get(userID).Allow() {
     // Rate limited
 }
 ```
+
+`LimiterMap` is safe for concurrent use, gives every key exactly one limiter and drops the idle ones.
 
 ## Benchmarks
 
 Run benchmarks to compare algorithm performance:
 
 ```bash
-go test -bench=. -benchmem
+go test -bench=. -benchmem -cpu 1,10 ./...
 ```
 
-Example results on a modern system:
+Medians of 6 runs on an Apple M5, `Allow` on one limiter:
 
-```
-BenchmarkTokenBucketAllow-8      50000000    25.3 ns/op    0 B/op    0 allocs/op
-BenchmarkLeakyBucketAllow-8      30000000    42.1 ns/op    0 B/op    0 allocs/op
-BenchmarkSlidingWindowAllow-8    20000000    67.8 ns/op    0 B/op    0 allocs/op
-```
+| Algorithm      | 1 goroutine | 10 goroutines | Allocations |
+|----------------|-------------|---------------|-------------|
+| Token Bucket   | 43 ns       | 135 ns        | 0           |
+| Leaky Bucket   | 35 ns       | 124 ns        | 0           |
+| Sliding Window | 36 ns       | 122 ns        | 0           |
+
+With 10 goroutines on one limiter the time goes to its mutex. Per-client middleware on 10 goroutines:
+
+| Path                                  | Time   | Allocations |
+|---------------------------------------|--------|-------------|
+| Known client, 1024 clients            | 127 ns | 0           |
+| New client                            | 379 ns | 1           |
+| `KeyByIP`                             | 7.5 ns | 0           |
+| `KeyByIPBehindProxies`, 3 hops        | 89 ns  | 1           |
 
 ## Algorithm Comparison
 
 | Algorithm      | Burst Support | Smoothing | Memory Usage | Best Use Case |
 |---------------|---------------|-----------|--------------|---------------|
 | Token Bucket  | Yes           | No        | Low          | API rate limiting with burst tolerance |
-| Leaky Bucket  | Queued        | Yes       | Medium       | Protecting downstream services |
-| Sliding Window| No            | No        | High         | Strict rate enforcement |
+| Leaky Bucket  | Queued        | Yes       | Low          | Protecting downstream services |
+| Sliding Window| Yes           | No        | High         | Strict rate enforcement |
 
 ## Testing
 
@@ -415,8 +430,13 @@ go test -v
 go test -v -run TestTokenBucket
 
 # Run tests with race detector
-go test -race
+go test -race ./...
+
+# Run the middleware against real Gin, Echo and Fiber v2 and v3 apps
+cd frameworktest && go test -race ./...
 ```
+
+`frameworktest` is a module of its own, so kazrl itself keeps zero dependencies.
 
 ## Contributing
 

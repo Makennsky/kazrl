@@ -2,14 +2,16 @@ package kazrl
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"sync"
 	"time"
 )
 
-// slidingWindow implements the Sliding Window rate limiting algorithm.
-// It tracks requests within a sliding time window and limits the total
-// number of requests within that window. This provides more accurate
-// rate limiting compared to fixed window counters.
+// slidingWindow implements the sliding log variant of the Sliding Window
+// algorithm: it keeps the timestamp of every request admitted in the last
+// window, so no window of that length ever holds more than maxRequests.
+// Memory per limiter grows with maxRequests.
 type slidingWindow struct {
 	mu sync.Mutex
 
@@ -19,7 +21,9 @@ type slidingWindow struct {
 	requests   []time.Time // timestamps of requests in current window
 }
 
-// NewSlidingWindow creates a new sliding window rate limiter.
+// NewSlidingWindow creates a new sliding window rate limiter that admits at
+// most burst requests in any window of burst/rate seconds; all of them may
+// arrive at once.
 // rate: number of requests allowed per second
 // burst: maximum number of requests allowed in the window
 func NewSlidingWindow(rate float64, burst int) RateLimiter {
@@ -42,22 +46,20 @@ func NewSlidingWindow(rate float64, burst int) RateLimiter {
 	}
 }
 
-// cleanOldRequests removes requests outside the current window.
+// cleanOldRequests removes requests outside the current window (now-window, now].
 // Must be called with mu locked.
 func (sw *slidingWindow) cleanOldRequests(now time.Time) {
 	cutoff := now.Add(-sw.window)
 
 	// Find first request within window
 	validIdx := 0
-	for validIdx < len(sw.requests) && sw.requests[validIdx].Before(cutoff) {
+	for validIdx < len(sw.requests) && !sw.requests[validIdx].After(cutoff) {
 		validIdx++
 	}
 
-	// Remove old requests
-	if validIdx > 0 {
-		copy(sw.requests, sw.requests[validIdx:])
-		sw.requests = sw.requests[:len(sw.requests)-validIdx]
-	}
+	// Reslice rather than copy: with pending reservations the log outgrows
+	// maxRequests, and append drops the dead head when it reallocates.
+	sw.requests = sw.requests[validIdx:]
 }
 
 // Allow checks if a single request is allowed.
@@ -89,6 +91,10 @@ func (sw *slidingWindow) Wait(ctx context.Context) error {
 
 // WaitN blocks until n requests are allowed or context is cancelled.
 func (sw *slidingWindow) WaitN(ctx context.Context, n int) error {
+	if n > sw.maxRequests {
+		return fmt.Errorf("kazrl: WaitN(n=%d) exceeds the window's %d requests", n, sw.maxRequests)
+	}
+
 	waitDuration := sw.ReserveN(n)
 	if waitDuration == 0 {
 		return nil
@@ -110,33 +116,37 @@ func (sw *slidingWindow) Reserve() time.Duration {
 	return sw.ReserveN(1)
 }
 
-// ReserveN returns the duration to wait before n requests should be allowed.
-// Returns 0 if the requests can be served immediately.
+// ReserveN logs n requests at the earliest time the window has room for them
+// and returns the duration to wait until then. Returns 0 if they fit right
+// away, and math.MaxInt64 without reserving anything if n exceeds the burst.
 func (sw *slidingWindow) ReserveN(n int) time.Duration {
+	if n > sw.maxRequests {
+		return math.MaxInt64
+	}
+
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 
 	now := time.Now()
 	sw.cleanOldRequests(now)
 
-	// Check if we have space
-	if len(sw.requests)+n <= sw.maxRequests {
-		for i := 0; i < n; i++ {
-			sw.requests = append(sw.requests, now)
-		}
-		return 0
+	// The log is sorted, so the window has room once its k-th oldest entry
+	// leaves it; at is never before the last entry, which keeps the log sorted.
+	at := now
+	if k := len(sw.requests) + n - sw.maxRequests; k > 0 {
+		at = sw.requests[k-1].Add(sw.window)
 	}
-
-	// Calculate wait time: need to wait until oldest request expires
-	if len(sw.requests) > 0 {
-		oldestRequest := sw.requests[0]
-		expiryTime := oldestRequest.Add(sw.window)
-		waitDuration := expiryTime.Sub(now)
-
-		if waitDuration > 0 {
-			return waitDuration
-		}
+	for i := 0; i < n; i++ {
+		sw.requests = append(sw.requests, at)
 	}
+	return at.Sub(now)
+}
 
-	return 0
+// Idle reports whether no request is left in the window.
+func (sw *slidingWindow) Idle() bool {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+
+	sw.cleanOldRequests(time.Now())
+	return len(sw.requests) == 0
 }

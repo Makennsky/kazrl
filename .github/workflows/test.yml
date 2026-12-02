@@ -10,7 +10,7 @@ jobs:
   test:
     strategy:
       matrix:
-        go-version: [1.21.x, 1.22.x, 1.23.x]
+        go-version: ['1.24.x', oldstable, stable] # go.mod's minimum and the two supported releases
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -22,6 +22,10 @@ jobs:
 
     - name: Test
       run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
+
+    - name: Framework adapters
+      working-directory: frameworktest
+      run: go test -v -race ./...
 
     - name: Upload coverage
       uses: codecov/codecov-action@v3
@@ -36,7 +40,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: 1.23.x
+        go-version: stable
 
     - name: Benchmark
       run: go test -bench=. -benchmem

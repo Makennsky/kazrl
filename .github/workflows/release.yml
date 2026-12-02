@@ -48,4 +48,6 @@ jobs:
 
           gh release create "$next" --repo "$REPO" --target "$SHA" --title "$next" --generate-notes
           # Ask the Go proxy for the version, so go get and pkg.go.dev see it now.
-          GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "github.com/$REPO@$next"
+          # The module path comes from go.mod: its case need not match the owner's.
+          module=$(awk '/^module /{print $2}' go.mod)
+          cd "$(mktemp -d)" && GOPROXY=https://proxy.golang.org go list -m "$module@$next"

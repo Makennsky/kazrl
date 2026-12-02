@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -52,8 +53,10 @@ func (lm *LimiterMap) Get(key string) kazrl.RateLimiter {
 		lm.lastSweep = now
 	}
 
+	// Fiber hands out strings that point into a buffer it reuses for the
+	// next request, so the map keeps its own copy of the key.
 	limiter = lm.factory()
-	lm.limiters[key] = limiter
+	lm.limiters[strings.Clone(key)] = limiter
 	return limiter
 }
 

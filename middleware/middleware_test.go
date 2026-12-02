@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Makennsky/kazrl"
 )
@@ -288,6 +289,21 @@ func TestLimiterMapKeepsBusyLimiters(t *testing.T) {
 	}
 	if lm.Get("a") != a || a.Allow() {
 		t.Error("Expected the same, still exhausted limiter")
+	}
+}
+
+func TestLimiterMapCopiesTheKey(t *testing.T) {
+	lm := NewLimiterMap(func() kazrl.RateLimiter {
+		return kazrl.NewTokenBucket(1, 1)
+	})
+
+	// A key backed by a buffer the caller reuses, as Fiber's are.
+	buf := []byte("1.1.1.1")
+	a := lm.Get(unsafe.String(&buf[0], len(buf)))
+	copy(buf, "2.2.2.2")
+
+	if lm.Get("1.1.1.1") != a {
+		t.Error("Expected the key to survive the caller reusing its buffer")
 	}
 }
 

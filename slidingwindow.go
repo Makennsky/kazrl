@@ -15,10 +15,10 @@ import (
 type slidingWindow struct {
 	mu sync.Mutex
 
-	rate       float64     // requests per second
-	maxRequests int        // maximum requests in window
-	window     time.Duration // window duration
-	requests   []time.Time // timestamps of requests in current window
+	rate        float64       // requests per second
+	maxRequests int           // maximum requests in window
+	window      time.Duration // window duration
+	requests    []time.Time   // timestamps of requests in current window
 }
 
 // NewSlidingWindow creates a new sliding window rate limiter that admits at
@@ -36,7 +36,7 @@ func NewSlidingWindow(rate float64, burst int) RateLimiter {
 
 	// Window duration is calculated based on rate and burst
 	// For example: if rate=10/s and burst=20, window=2s
-	windowDuration := time.Duration(float64(burst)/rate * float64(time.Second))
+	windowDuration := time.Duration(float64(burst) / rate * float64(time.Second))
 
 	return &slidingWindow{
 		rate:        rate,

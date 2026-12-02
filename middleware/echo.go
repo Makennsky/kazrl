@@ -6,49 +6,54 @@ import (
 	"github.com/Makennsky/kazrl"
 )
 
-// EchoContext defines the minimal interface needed from echo.Context
+// EchoContext is the part of echo.Context the Echo middleware uses.
 type EchoContext interface {
-	JSON(code int, i interface{}) error
+	JSON(code int, i any) error
 	RealIP() string
-	Request() *http.Request
 	Path() string
 }
 
-// Echo creates a rate limiter middleware for Echo framework.
-func Echo(limiter kazrl.RateLimiter) func(EchoContext) error {
-	return func(c EchoContext) error {
-		if !limiter.Allow() {
-			return c.JSON(http.StatusTooManyRequests, map[string]string{
-				"error": "Rate limit exceeded",
-			})
+// Echo creates a rate limiter middleware for Echo:
+//
+//	e.Use(middleware.Echo[echo.Context, echo.HandlerFunc](limiter))
+func Echo[C EchoContext, H ~func(C) error](limiter kazrl.RateLimiter) func(next H) H {
+	return func(next H) H {
+		return func(c C) error {
+			if !limiter.Allow() {
+				return c.JSON(http.StatusTooManyRequests, map[string]string{
+					"error": "Rate limit exceeded",
+				})
+			}
+			return next(c)
 		}
-		return nil
 	}
 }
 
-// EchoWithKeyFunc creates a per-client rate limiter middleware for Echo.
-func EchoWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(EchoContext) string) func(EchoContext) error {
+// EchoWithKeyFunc creates a per-client rate limiter middleware for Echo:
+//
+//	e.Use(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](factory, middleware.EchoKeyByIP))
+func EchoWithKeyFunc[C EchoContext, H ~func(C) error](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) func(next H) H {
 	limiters := NewLimiterMap(limiterFactory)
 
-	return func(c EchoContext) error {
-		key := keyFunc(c)
-		limiter := limiters.Get(key)
-
-		if !limiter.Allow() {
-			return c.JSON(http.StatusTooManyRequests, map[string]string{
-				"error": "Rate limit exceeded",
-			})
+	return func(next H) H {
+		return func(c C) error {
+			if !limiters.Get(keyFunc(c)).Allow() {
+				return c.JSON(http.StatusTooManyRequests, map[string]string{
+					"error": "Rate limit exceeded",
+				})
+			}
+			return next(c)
 		}
-		return nil
 	}
 }
 
-// EchoKeyByIP extracts client IP from Echo context.
-func EchoKeyByIP(c EchoContext) string {
+// EchoKeyByIP keys a request by echo's RealIP, which reads X-Forwarded-For
+// and X-Real-IP from every peer until Echo.IPExtractor is set.
+func EchoKeyByIP[C EchoContext](c C) string {
 	return c.RealIP()
 }
 
 // EchoKeyByPath extracts request path from Echo context.
-func EchoKeyByPath(c EchoContext) string {
+func EchoKeyByPath[C EchoContext](c C) string {
 	return c.Path()
 }

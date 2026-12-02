@@ -50,6 +50,15 @@ func (tb *tokenBucket) refillTokens(now time.Time) {
 	tb.lastUpdate = now
 }
 
+// Idle reports whether the bucket has refilled to its burst.
+func (tb *tokenBucket) Idle() bool {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+
+	tb.refillTokens(time.Now())
+	return tb.tokens >= float64(tb.burst)
+}
+
 // Allow checks if a single request is allowed.
 func (tb *tokenBucket) Allow() bool {
 	return tb.AllowN(1)

@@ -23,6 +23,10 @@ jobs:
     - name: Test
       run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
 
+    - name: Framework adapters
+      working-directory: frameworktest
+      run: go test -v -race ./...
+
     - name: Upload coverage
       uses: codecov/codecov-action@v3
       with:

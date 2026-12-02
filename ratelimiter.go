@@ -27,8 +27,16 @@ type RateLimiter interface {
 	Reserve() time.Duration
 
 	// ReserveN reserves n slots for future requests and returns the time
-	// to wait before the requests should be allowed.
+	// to wait before the requests should be allowed. A sliding window returns
+	// math.MaxInt64 and reserves nothing when n exceeds its burst.
 	ReserveN(n int) time.Duration
+}
+
+// Idler is implemented by every limiter of this package. Idle reports whether
+// the limiter is back in its initial state, so a per-key map can drop it
+// without changing any decision.
+type Idler interface {
+	Idle() bool
 }
 
 // Algorithm represents the type of rate limiting algorithm to use.

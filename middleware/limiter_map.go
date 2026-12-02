@@ -2,22 +2,30 @@ package middleware
 
 import (
 	"sync"
+	"time"
 
 	"github.com/Makennsky/kazrl"
 )
 
-// LimiterMap manages per-key rate limiters with automatic cleanup.
+// LimiterMap manages per-key rate limiters. Adding a key also drops, at most
+// once a minute, every limiter that reports kazrl.Idler.Idle: it is back in
+// its initial state, so a new one decides the same. The map therefore holds
+// only the keys seen within about one window. Limiters that do not implement
+// kazrl.Idler stay until Remove or Clear.
 type LimiterMap struct {
-	mu      sync.RWMutex
-	factory func() kazrl.RateLimiter
-	limiters map[string]kazrl.RateLimiter
+	mu         sync.RWMutex
+	factory    func() kazrl.RateLimiter
+	limiters   map[string]kazrl.RateLimiter
+	sweepEvery time.Duration
+	lastSweep  time.Time
 }
 
 // NewLimiterMap creates a new LimiterMap with the given limiter factory.
 func NewLimiterMap(factory func() kazrl.RateLimiter) *LimiterMap {
 	return &LimiterMap{
-		factory:  factory,
-		limiters: make(map[string]kazrl.RateLimiter),
+		factory:    factory,
+		limiters:   make(map[string]kazrl.RateLimiter),
+		sweepEvery: time.Minute,
 	}
 }
 
@@ -39,9 +47,26 @@ func (lm *LimiterMap) Get(key string) kazrl.RateLimiter {
 		return limiter
 	}
 
+	if now := time.Now(); now.Sub(lm.lastSweep) >= lm.sweepEvery {
+		lm.sweep()
+		lm.lastSweep = now
+	}
+
 	limiter = lm.factory()
 	lm.limiters[key] = limiter
 	return limiter
+}
+
+// sweep drops the idle limiters. Must be called with mu locked.
+// shortcut: a caller that got a limiter from Get just before the sweep and
+// calls Allow after it spends that request on the dropped copy, so a key may
+// get one extra request per sweep; per-key locking would close the gap.
+func (lm *LimiterMap) sweep() {
+	for key, limiter := range lm.limiters {
+		if idler, ok := limiter.(kazrl.Idler); ok && idler.Idle() {
+			delete(lm.limiters, key)
+		}
+	}
 }
 
 // Clear removes all rate limiters from the map.

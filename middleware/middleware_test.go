@@ -3,7 +3,9 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/Makennsky/kazrl"
 )
@@ -99,23 +101,21 @@ func TestKeyByIP(t *testing.T) {
 			expectedIP: "1.2.3.4",
 		},
 		{
-			name:          "X-Forwarded-For",
+			name:       "IPv6 RemoteAddr",
+			remoteAddr: "[2001:db8::1]:1234",
+			expectedIP: "2001:db8::1",
+		},
+		{
+			name:          "X-Forwarded-For is ignored",
 			remoteAddr:    "1.2.3.4:1234",
 			xForwardedFor: "5.6.7.8, 9.10.11.12",
-			expectedIP:    "5.6.7.8",
+			expectedIP:    "1.2.3.4",
 		},
 		{
-			name:       "X-Real-IP",
+			name:       "X-Real-IP is ignored",
 			remoteAddr: "1.2.3.4:1234",
 			xRealIP:    "13.14.15.16",
-			expectedIP: "13.14.15.16",
-		},
-		{
-			name:          "X-Forwarded-For takes precedence",
-			remoteAddr:    "1.2.3.4:1234",
-			xForwardedFor: "5.6.7.8",
-			xRealIP:       "9.10.11.12",
-			expectedIP:    "5.6.7.8",
+			expectedIP: "1.2.3.4",
 		},
 	}
 
@@ -138,6 +138,73 @@ func TestKeyByIP(t *testing.T) {
 	}
 }
 
+func TestKeyByIPBehindProxies(t *testing.T) {
+	keyFunc := KeyByIPBehindProxies(netip.MustParsePrefix("10.0.0.0/8"))
+
+	tests := []struct {
+		name       string
+		remoteAddr string
+		xff        []string
+		expectedIP string
+	}{
+		{
+			name:       "untrusted peer: its header is ignored",
+			remoteAddr: "1.2.3.4:1234",
+			xff:        []string{"5.6.7.8"},
+			expectedIP: "1.2.3.4",
+		},
+		{
+			name:       "trusted peer: the entry it appended wins over the client's",
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"6.6.6.6, 5.6.7.8"},
+			expectedIP: "5.6.7.8",
+		},
+		{
+			name:       "chain of trusted proxies",
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"6.6.6.6, 5.6.7.8, 10.0.0.2"},
+			expectedIP: "5.6.7.8",
+		},
+		{
+			name:       "header split over several lines",
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"6.6.6.6", "5.6.7.8"},
+			expectedIP: "5.6.7.8",
+		},
+		{
+			name:       "IPv4-mapped trusted peer",
+			remoteAddr: "[::ffff:10.0.0.1]:1234",
+			xff:        []string{"5.6.7.8"},
+			expectedIP: "5.6.7.8",
+		},
+		{
+			name:       "trusted peer without the header",
+			remoteAddr: "10.0.0.1:1234",
+			expectedIP: "10.0.0.1",
+		},
+		{
+			name:       "every hop trusted: the leftmost",
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"10.0.0.3, 10.0.0.2"},
+			expectedIP: "10.0.0.3",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/test", nil)
+			req.RemoteAddr = tt.remoteAddr
+			for _, v := range tt.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+
+			if ip := keyFunc(req); ip != tt.expectedIP {
+				t.Errorf("Expected IP %s, got %s", tt.expectedIP, ip)
+			}
+		})
+	}
+}
+
 func TestKeyByAPIKey(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -147,23 +214,34 @@ func TestKeyByAPIKey(t *testing.T) {
 		{
 			name:          "Bearer token",
 			authorization: "Bearer abc123",
-			expectedKey:   "abc123",
+			expectedKey:   "key:abc123",
 		},
 		{
 			name:          "Direct key",
 			authorization: "xyz789",
-			expectedKey:   "xyz789",
+			expectedKey:   "key:xyz789",
 		},
 		{
-			name:          "Empty",
+			name:          "Key that looks like an address",
+			authorization: "1.2.3.4",
+			expectedKey:   "key:1.2.3.4",
+		},
+		{
+			name:          "Empty falls back to the client's address",
 			authorization: "",
-			expectedKey:   "",
+			expectedKey:   "ip:1.2.3.4",
+		},
+		{
+			name:          "Empty bearer falls back to the client's address",
+			authorization: "Bearer ",
+			expectedKey:   "ip:1.2.3.4",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/test", nil)
+			req.RemoteAddr = "1.2.3.4:1234"
 			if tt.authorization != "" {
 				req.Header.Set("Authorization", tt.authorization)
 			}
@@ -173,6 +251,56 @@ func TestKeyByAPIKey(t *testing.T) {
 				t.Errorf("Expected key %s, got %s", tt.expectedKey, key)
 			}
 		})
+	}
+}
+
+func TestLimiterMapDropsIdleLimiters(t *testing.T) {
+	lm := NewLimiterMap(func() kazrl.RateLimiter {
+		return kazrl.NewTokenBucket(20, 1) // refills in 50ms
+	})
+	lm.sweepEvery = 0
+
+	a := lm.Get("a")
+	a.Allow()
+	time.Sleep(100 * time.Millisecond)
+	lm.Get("b")
+
+	if lm.Size() != 1 {
+		t.Fatalf("Expected the idle limiter to be dropped, size %d", lm.Size())
+	}
+	if lm.Get("a") == a {
+		t.Error("Expected a new limiter for the dropped key")
+	}
+}
+
+func TestLimiterMapKeepsBusyLimiters(t *testing.T) {
+	lm := NewLimiterMap(func() kazrl.RateLimiter {
+		return kazrl.NewTokenBucket(1, 1) // refills in 1s
+	})
+	lm.sweepEvery = 0
+
+	a := lm.Get("a")
+	a.Allow()
+	lm.Get("b")
+
+	if lm.Size() != 2 {
+		t.Fatalf("Expected the busy limiter to stay, size %d", lm.Size())
+	}
+	if lm.Get("a") != a || a.Allow() {
+		t.Error("Expected the same, still exhausted limiter")
+	}
+}
+
+func TestLimiterMapSweepsAtMostOncePerInterval(t *testing.T) {
+	lm := NewLimiterMap(func() kazrl.RateLimiter {
+		return kazrl.NewTokenBucket(1000, 1)
+	})
+
+	lm.Get("a")
+	lm.Get("b")
+
+	if lm.Size() != 2 {
+		t.Errorf("Expected no second sweep within a minute, size %d", lm.Size())
 	}
 }
 

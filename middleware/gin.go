@@ -6,18 +6,19 @@ import (
 	"github.com/Makennsky/kazrl"
 )
 
-// GinContext defines the minimal interface needed from gin.Context
+// GinContext is the part of *gin.Context the Gin middleware uses.
 type GinContext interface {
 	Next()
-	AbortWithStatusJSON(code int, jsonObj interface{})
+	AbortWithStatusJSON(code int, jsonObj any)
 	ClientIP() string
 	GetHeader(key string) string
-	Request() *http.Request
 }
 
-// Gin creates a rate limiter middleware for Gin framework.
-func Gin(limiter kazrl.RateLimiter) func(GinContext) {
-	return func(c GinContext) {
+// Gin creates a rate limiter middleware for Gin:
+//
+//	r.Use(middleware.Gin[*gin.Context](limiter))
+func Gin[C GinContext](limiter kazrl.RateLimiter) func(C) {
+	return func(c C) {
 		if !limiter.Allow() {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, map[string]string{
 				"error": "Rate limit exceeded",
@@ -28,15 +29,14 @@ func Gin(limiter kazrl.RateLimiter) func(GinContext) {
 	}
 }
 
-// GinWithKeyFunc creates a per-client rate limiter middleware for Gin.
-func GinWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(GinContext) string) func(GinContext) {
+// GinWithKeyFunc creates a per-client rate limiter middleware for Gin:
+//
+//	r.Use(middleware.GinWithKeyFunc(factory, middleware.GinKeyByIP[*gin.Context]))
+func GinWithKeyFunc[C GinContext](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) func(C) {
 	limiters := NewLimiterMap(limiterFactory)
 
-	return func(c GinContext) {
-		key := keyFunc(c)
-		limiter := limiters.Get(key)
-
-		if !limiter.Allow() {
+	return func(c C) {
+		if !limiters.Get(keyFunc(c)).Allow() {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, map[string]string{
 				"error": "Rate limit exceeded",
 			})
@@ -46,14 +46,15 @@ func GinWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(GinCon
 	}
 }
 
-// GinKeyByIP extracts client IP from Gin context.
-func GinKeyByIP(c GinContext) string {
+// GinKeyByIP keys a request by gin's ClientIP. Gin trusts X-Forwarded-For
+// from every peer until the engine's SetTrustedProxies names the proxies.
+func GinKeyByIP[C GinContext](c C) string {
 	return c.ClientIP()
 }
 
 // GinKeyByHeader creates a key extractor for Gin that uses a specific header.
-func GinKeyByHeader(headerName string) func(GinContext) string {
-	return func(c GinContext) string {
+func GinKeyByHeader[C GinContext](headerName string) func(C) string {
+	return func(c C) string {
 		return c.GetHeader(headerName)
 	}
 }

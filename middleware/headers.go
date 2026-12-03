@@ -22,10 +22,11 @@ func allow(limiter kazrl.RateLimiter, set func(key, value string)) bool {
 		return allowed
 	}
 
+	// Keys in canonical form: http.Header.Set allocates a copy of any other.
 	s := reporter.Status()
-	set("X-RateLimit-Limit", strconv.Itoa(s.Limit))
-	set("X-RateLimit-Remaining", strconv.Itoa(s.Remaining))
-	set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(s.ResetAfter+time.Second-1).Unix(), 10))
+	set("X-Ratelimit-Limit", strconv.Itoa(s.Limit))
+	set("X-Ratelimit-Remaining", strconv.Itoa(s.Remaining))
+	set("X-Ratelimit-Reset", strconv.FormatInt(time.Now().Add(s.ResetAfter+time.Second-1).Unix(), 10))
 	if !allowed {
 		set("Retry-After", strconv.FormatInt(max(int64((s.RetryAfter+time.Second-1)/time.Second), 1), 10))
 	}

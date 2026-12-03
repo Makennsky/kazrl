@@ -53,6 +53,7 @@ func TestConcurrentPods(t *testing.T) {
 						Config:  kazrl.Config{Algorithm: tt.algorithm, Rate: 0.001, Burst: burst},
 						Client:  client,
 						Prefix:  prefix,
+						Timeout: 10 * time.Second, // on a slow runner a timeout would fail open and admit more
 						OnError: func(err error) { t.Errorf("Redis error: %v", err) },
 					})
 

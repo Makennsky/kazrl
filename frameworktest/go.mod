@@ -10,6 +10,7 @@ require (
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/labstack/echo/v4 v4.16.6
 	github.com/makennsky/kazrl v0.0.0-00010101000000-000000000000
+	golang.org/x/time v0.16.0
 )
 
 require (

@@ -62,6 +62,30 @@ func (sw *slidingWindow) cleanOldRequests(now time.Time) {
 	sw.requests = sw.requests[validIdx:]
 }
 
+// Status reports the window's state without logging a request.
+func (sw *slidingWindow) Status() Status {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+
+	now := time.Now()
+	sw.cleanOldRequests(now)
+	return Status{
+		Limit:      sw.maxRequests,
+		Remaining:  max(sw.maxRequests-len(sw.requests), 0),
+		RetryAfter: sw.expiryTime(len(sw.requests)-sw.maxRequests+1, now),
+		ResetAfter: sw.expiryTime(len(sw.requests), now),
+	}
+}
+
+// expiryTime returns how long until the k oldest requests leave the window.
+// Must be called with mu locked, right after cleanOldRequests.
+func (sw *slidingWindow) expiryTime(k int, now time.Time) time.Duration {
+	if k <= 0 {
+		return 0
+	}
+	return sw.requests[k-1].Add(sw.window).Sub(now)
+}
+
 // Allow checks if a single request is allowed.
 func (sw *slidingWindow) Allow() bool {
 	return sw.AllowN(1)

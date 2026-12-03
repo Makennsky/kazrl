@@ -59,6 +59,28 @@ func (tb *tokenBucket) Idle() bool {
 	return tb.tokens >= float64(tb.burst)
 }
 
+// Status reports the bucket's state without taking a token.
+func (tb *tokenBucket) Status() Status {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+
+	tb.refillTokens(time.Now())
+	return Status{
+		Limit:      tb.burst,
+		Remaining:  max(int(tb.tokens), 0),
+		RetryAfter: tb.refillTime(1 - tb.tokens),
+		ResetAfter: tb.refillTime(float64(tb.burst) - tb.tokens),
+	}
+}
+
+// refillTime returns how long the bucket takes to gain the given tokens.
+func (tb *tokenBucket) refillTime(tokens float64) time.Duration {
+	if tokens <= 0 {
+		return 0
+	}
+	return time.Duration(math.Ceil(tokens / tb.rate * float64(time.Second)))
+}
+
 // Allow checks if a single request is allowed.
 func (tb *tokenBucket) Allow() bool {
 	return tb.AllowN(1)

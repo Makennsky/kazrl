@@ -39,6 +39,26 @@ type Idler interface {
 	Idle() bool
 }
 
+// Status is a limiter's state, as the middleware reports it in the
+// X-RateLimit-* and Retry-After headers.
+type Status struct {
+	// Limit is the number of requests the limiter allows at once, its burst.
+	Limit int
+	// Remaining is the number of requests the limiter would allow now.
+	Remaining int
+	// RetryAfter is the wait before the next request is allowed, 0 if one is
+	// allowed now.
+	RetryAfter time.Duration
+	// ResetAfter is the wait until Remaining is back to Limit.
+	ResetAfter time.Duration
+}
+
+// StatusReporter is implemented by every limiter of this package. Status
+// reserves nothing.
+type StatusReporter interface {
+	Status() Status
+}
+
 // Algorithm represents the type of rate limiting algorithm to use.
 type Algorithm int
 

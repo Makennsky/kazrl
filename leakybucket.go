@@ -119,6 +119,30 @@ func (lb *leakyBucket) ReserveN(n int) time.Duration {
 	return lb.lastLeak.Add(time.Duration(itemsToLeak) * lb.leakInterval).Sub(now)
 }
 
+// Status reports the bucket's state without queueing a request.
+func (lb *leakyBucket) Status() Status {
+	lb.mu.Lock()
+	defer lb.mu.Unlock()
+
+	now := time.Now()
+	lb.leak(now)
+	return Status{
+		Limit:      lb.capacity,
+		Remaining:  max(lb.capacity-lb.queued, 0),
+		RetryAfter: lb.leakTime(lb.queued-lb.capacity+1, now),
+		ResetAfter: lb.leakTime(lb.queued, now),
+	}
+}
+
+// leakTime returns how long until n more requests leave the queue.
+// Must be called with mu locked, right after leak.
+func (lb *leakyBucket) leakTime(n int, now time.Time) time.Duration {
+	if n <= 0 {
+		return 0
+	}
+	return lb.lastLeak.Add(time.Duration(n) * lb.leakInterval).Sub(now)
+}
+
 // Idle reports whether the queue has drained.
 func (lb *leakyBucket) Idle() bool {
 	lb.mu.Lock()

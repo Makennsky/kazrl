@@ -16,6 +16,7 @@ Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding wind
 - **High Performance**: Optimized for low latency and high throughput
 - **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber v2 and v3, and Chi, tested against the real frameworks
 - **Per-Client Rate Limiting**: Support for per-IP, per-API-key, and custom key strategies
+- **Rate Limit Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` on every response, `Retry-After` on 429
 
 ## Installation
 
@@ -289,6 +290,19 @@ rateLimitMiddleware := middleware.HTTPWithKeyFunc(
 
 http.Handle("/api/", rateLimitMiddleware(handler))
 ```
+
+### Rate Limit Headers
+
+Every middleware sets these headers on its responses:
+
+| Header | Value |
+|--------|-------|
+| `X-RateLimit-Limit` | The limiter's burst |
+| `X-RateLimit-Remaining` | Requests the limiter would allow now |
+| `X-RateLimit-Reset` | Unix time, in seconds, when the limiter is full again |
+| `Retry-After` | On a 429 only: seconds until the next request is allowed |
+
+The values come from `kazrl.StatusReporter`, which all three algorithms implement. A limiter of your own that does not implement it gets no headers.
 
 ### Framework-Specific Middleware
 

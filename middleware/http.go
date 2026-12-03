@@ -12,7 +12,7 @@ import (
 func HTTP(limiter kazrl.RateLimiter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !limiter.Allow() {
+			if !allow(limiter, w.Header().Set) {
 				http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}
@@ -25,7 +25,7 @@ func HTTP(limiter kazrl.RateLimiter) func(http.Handler) http.Handler {
 func HTTPFunc(limiter kazrl.RateLimiter) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !limiter.Allow() {
+			if !allow(limiter, w.Header().Set) {
 				http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}
@@ -41,10 +41,7 @@ func HTTPWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(*http
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			key := keyFunc(r)
-			limiter := limiters.Get(key)
-
-			if !limiter.Allow() {
+			if !allow(limiters.Get(keyFunc(r)), w.Header().Set) {
 				http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}

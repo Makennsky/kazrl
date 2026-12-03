@@ -40,8 +40,14 @@ func Echo[C EchoContext[R], H ~func(C) error, R EchoResponse](limiter kazrl.Rate
 //
 //	e.Use(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](factory, middleware.EchoKeyByIP))
 func EchoWithKeyFunc[C EchoContext[R], H ~func(C) error, R EchoResponse](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) func(next H) H {
-	limiters := NewLimiterMap(limiterFactory)
+	return EchoWithLimiters[C, H](NewLimiterMap(limiterFactory), keyFunc)
+}
 
+// EchoWithLimiters creates a per-client rate limiter middleware for Echo that
+// limits each request by limiters.Get(keyFunc(c)):
+//
+//	e.Use(middleware.EchoWithLimiters[echo.Context, echo.HandlerFunc](limiters, middleware.EchoKeyByIP))
+func EchoWithLimiters[C EchoContext[R], H ~func(C) error, R EchoResponse](limiters Limiters, keyFunc func(C) string) func(next H) H {
 	return func(next H) H {
 		return func(c C) error {
 			if !allow(limiters.Get(keyFunc(c)), c.Response().Header().Set) {

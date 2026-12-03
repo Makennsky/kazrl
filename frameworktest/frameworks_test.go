@@ -70,6 +70,7 @@ func TestGin(t *testing.T) {
 	expect(t, "Gin", serve(middleware.Gin[*gin.Context](oneRequest())), sameClient, limitHit)
 	expect(t, "GinKeyByIP", serve(middleware.GinWithKeyFunc(oneRequest, middleware.GinKeyByIP[*gin.Context])), twoClients, perClient)
 	expect(t, "GinKeyByHeader", serve(middleware.GinWithKeyFunc(oneRequest, middleware.GinKeyByHeader[*gin.Context]("X-Client"))), twoClients, perClient)
+	expect(t, "GinWithLimiters", serve(middleware.GinWithLimiters(middleware.NewLimiterMap(oneRequest), middleware.GinKeyByIP[*gin.Context])), twoClients, perClient)
 }
 
 func TestEcho(t *testing.T) {
@@ -87,6 +88,7 @@ func TestEcho(t *testing.T) {
 	expect(t, "Echo", serve(middleware.Echo[echo.Context, echo.HandlerFunc](oneRequest())), sameClient, limitHit)
 	expect(t, "EchoKeyByIP", serve(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](oneRequest, middleware.EchoKeyByIP)), twoClients, perClient)
 	expect(t, "EchoKeyByPath", serve(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](oneRequest, middleware.EchoKeyByPath)), sameClient, limitHit)
+	expect(t, "EchoWithLimiters", serve(middleware.EchoWithLimiters[echo.Context, echo.HandlerFunc](middleware.NewLimiterMap(oneRequest), middleware.EchoKeyByIP)), twoClients, perClient)
 }
 
 func TestFiber(t *testing.T) {
@@ -109,4 +111,5 @@ func TestFiber(t *testing.T) {
 	expect(t, "FiberKeyByHeader", serve(middleware.FiberWithKeyFunc[*fiber.Ctx, fiber.Handler](oneRequest, middleware.FiberKeyByHeader[*fiber.Ctx]("X-Client"))), twoClients, perClient)
 	expect(t, "FiberKeyByIP", serve(middleware.FiberWithKeyFunc[*fiber.Ctx, fiber.Handler](oneRequest, middleware.FiberKeyByIP)), sameClient, limitHit)
 	expect(t, "FiberKeyByPath", serve(middleware.FiberWithKeyFunc[*fiber.Ctx, fiber.Handler](oneRequest, middleware.FiberKeyByPath)), sameClient, limitHit)
+	expect(t, "FiberWithLimiters", serve(middleware.FiberWithLimiters[*fiber.Ctx, fiber.Handler](middleware.NewLimiterMap(oneRequest), middleware.FiberKeyByIP)), sameClient, limitHit)
 }

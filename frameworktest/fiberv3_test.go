@@ -25,4 +25,5 @@ func TestFiberV3(t *testing.T) {
 	expect(t, "Fiber v3", serve(middleware.Fiber[fiberv3.Ctx, fiberv3.Handler](oneRequest())), sameClient, limitHit)
 	expect(t, "Fiber v3 KeyByHeader", serve(middleware.FiberWithKeyFunc[fiberv3.Ctx, fiberv3.Handler](oneRequest, middleware.FiberKeyByHeader[fiberv3.Ctx]("X-Client"))), twoClients, perClient)
 	expect(t, "Fiber v3 KeyByIP", serve(middleware.FiberWithKeyFunc[fiberv3.Ctx, fiberv3.Handler](oneRequest, middleware.FiberKeyByIP)), sameClient, limitHit)
+	expect(t, "Fiber v3 WithLimiters", serve(middleware.FiberWithLimiters[fiberv3.Ctx, fiberv3.Handler](middleware.NewLimiterMap(oneRequest), middleware.FiberKeyByIP)), sameClient, limitHit)
 }

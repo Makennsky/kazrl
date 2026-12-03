@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Makennsky/kazrl/middleware"
 	fiberv3 "github.com/gofiber/fiber/v3"
+	"github.com/makennsky/kazrl/middleware"
 )
 
 func TestFiberV3(t *testing.T) {

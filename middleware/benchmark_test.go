@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 func newBenchLimiter() kazrl.RateLimiter {

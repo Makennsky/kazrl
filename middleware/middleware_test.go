@@ -8,7 +8,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 func TestHTTPMiddleware(t *testing.T) {

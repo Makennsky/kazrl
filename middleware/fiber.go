@@ -3,7 +3,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // FiberContext is the part of *fiber.Ctx (Fiber v2) or fiber.Ctx (Fiber v3)

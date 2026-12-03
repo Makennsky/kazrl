@@ -4,7 +4,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // HTTP creates a rate limiter middleware for standard net/http.

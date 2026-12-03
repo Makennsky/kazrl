@@ -3,7 +3,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // Chi creates a rate limiter middleware for Chi router.

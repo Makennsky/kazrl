@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // Example of basic usage with Allow()

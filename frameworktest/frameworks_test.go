@@ -27,12 +27,20 @@ func request(client string) *http.Request {
 	return req
 }
 
-// expect sends one request per client and compares the status codes.
-func expect(t *testing.T, name string, serve func(client string) int, clients []string, want []int) {
+// expect sends one request per client and compares the status codes. Every
+// response must carry the limit, and a denied one Retry-After.
+func expect(t *testing.T, name string, serve func(client string) *http.Response, clients []string, want []int) {
 	t.Helper()
 	got := make([]int, len(clients))
 	for i, client := range clients {
-		got[i] = serve(client)
+		resp := serve(client)
+		got[i] = resp.StatusCode
+		if limit := resp.Header.Get("X-RateLimit-Limit"); limit != "1" {
+			t.Errorf("%s: expected X-RateLimit-Limit 1, got %q", name, limit)
+		}
+		if retry := resp.Header.Get("Retry-After"); (resp.StatusCode == http.StatusTooManyRequests) != (retry == "1") {
+			t.Errorf("%s: status %d came with Retry-After %q", name, resp.StatusCode, retry)
+		}
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("%s: expected %v, got %v", name, want, got)
@@ -48,14 +56,14 @@ var (
 
 func TestGin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	serve := func(mw gin.HandlerFunc) func(string) int {
+	serve := func(mw gin.HandlerFunc) func(string) *http.Response {
 		r := gin.New()
 		r.Use(mw)
 		r.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
-		return func(client string) int {
+		return func(client string) *http.Response {
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, request(client))
-			return rec.Code
+			return rec.Result()
 		}
 	}
 
@@ -65,14 +73,14 @@ func TestGin(t *testing.T) {
 }
 
 func TestEcho(t *testing.T) {
-	serve := func(mw echo.MiddlewareFunc) func(string) int {
+	serve := func(mw echo.MiddlewareFunc) func(string) *http.Response {
 		e := echo.New()
 		e.Use(mw)
 		e.GET("/", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
-		return func(client string) int {
+		return func(client string) *http.Response {
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, request(client))
-			return rec.Code
+			return rec.Result()
 		}
 	}
 
@@ -82,16 +90,16 @@ func TestEcho(t *testing.T) {
 }
 
 func TestFiber(t *testing.T) {
-	serve := func(mw fiber.Handler) func(string) int {
+	serve := func(mw fiber.Handler) func(string) *http.Response {
 		app := fiber.New()
 		app.Use(mw)
 		app.Get("/", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
-		return func(client string) int {
+		return func(client string) *http.Response {
 			resp, err := app.Test(request(client))
 			if err != nil {
 				t.Fatal(err)
 			}
-			return resp.StatusCode
+			return resp
 		}
 	}
 

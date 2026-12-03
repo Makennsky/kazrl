@@ -21,16 +21,40 @@ jobs:
         go-version: ${{ matrix.go-version }}
 
     - name: Test
-      run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
+      run: go test -v -race ./...
 
     - name: Framework adapters
       working-directory: frameworktest
       run: go test -v -race ./...
 
-    - name: Upload coverage
-      uses: codecov/codecov-action@v3
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov takes the OIDC token instead of an upload token
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
       with:
-        file: ./coverage.txt
+        go-version: stable
+
+    # The adapters run against the real frameworks in frameworktest, so its
+    # coverage of the library is merged into the report.
+    - name: Measure coverage
+      run: |
+        mkdir -p cov/root cov/frameworks
+        go test -cover -coverpkg=./... ./... -args -test.gocoverdir="$PWD/cov/root"
+        (cd frameworktest && go test -cover -coverpkg=github.com/makennsky/kazrl/... ./... -args -test.gocoverdir="$PWD/../cov/frameworks")
+        go tool covdata percent -i=cov/root,cov/frameworks
+        go tool covdata textfmt -i=cov/root,cov/frameworks -o coverage.txt
+
+    - name: Upload coverage
+      uses: codecov/codecov-action@v7
+      with:
+        files: coverage.txt
+        use_oidc: true
 
   benchmark:
     runs-on: ubuntu-latest

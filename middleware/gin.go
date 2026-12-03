@@ -12,6 +12,7 @@ type GinContext interface {
 	AbortWithStatusJSON(code int, jsonObj any)
 	ClientIP() string
 	GetHeader(key string) string
+	Header(key, value string)
 }
 
 // Gin creates a rate limiter middleware for Gin:
@@ -19,7 +20,7 @@ type GinContext interface {
 //	r.Use(middleware.Gin[*gin.Context](limiter))
 func Gin[C GinContext](limiter kazrl.RateLimiter) func(C) {
 	return func(c C) {
-		if !limiter.Allow() {
+		if !allow(limiter, c.Header) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, map[string]string{
 				"error": "Rate limit exceeded",
 			})
@@ -36,7 +37,7 @@ func GinWithKeyFunc[C GinContext](limiterFactory func() kazrl.RateLimiter, keyFu
 	limiters := NewLimiterMap(limiterFactory)
 
 	return func(c C) {
-		if !limiters.Get(keyFunc(c)).Allow() {
+		if !allow(limiters.Get(keyFunc(c)), c.Header) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, map[string]string{
 				"error": "Rate limit exceeded",
 			})

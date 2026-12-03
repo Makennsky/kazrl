@@ -9,16 +9,16 @@ import (
 )
 
 func TestFiberV3(t *testing.T) {
-	serve := func(mw fiberv3.Handler) func(string) int {
+	serve := func(mw fiberv3.Handler) func(string) *http.Response {
 		app := fiberv3.New()
 		app.Use(mw)
 		app.Get("/", func(c fiberv3.Ctx) error { return c.SendStatus(http.StatusOK) })
-		return func(client string) int {
+		return func(client string) *http.Response {
 			resp, err := app.Test(request(client))
 			if err != nil {
 				t.Fatal(err)
 			}
-			return resp.StatusCode
+			return resp
 		}
 	}
 

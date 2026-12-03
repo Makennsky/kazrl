@@ -102,6 +102,11 @@ func TestKeyByIP(t *testing.T) {
 			expectedIP: "1.2.3.4",
 		},
 		{
+			name:       "RemoteAddr without a port",
+			remoteAddr: "1.2.3.4",
+			expectedIP: "1.2.3.4",
+		},
+		{
 			name:       "IPv6 RemoteAddr",
 			remoteAddr: "[2001:db8::1]:1234",
 			expectedIP: "2001:db8::1",

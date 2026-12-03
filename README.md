@@ -2,6 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/makennsky/kazrl.svg)](https://pkg.go.dev/github.com/makennsky/kazrl)
 [![Test](https://github.com/makennsky/kazrl/actions/workflows/test.yml/badge.svg)](https://github.com/makennsky/kazrl/actions/workflows/test.yml)
+[![codecov](https://codecov.io/gh/makennsky/kazrl/graph/badge.svg)](https://codecov.io/gh/makennsky/kazrl)
 [![Release](https://img.shields.io/github/v/release/makennsky/kazrl)](https://github.com/makennsky/kazrl/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -16,6 +17,7 @@ Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding wind
 - **High Performance**: Optimized for low latency and high throughput
 - **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber v2 and v3, and Chi, tested against the real frameworks
 - **Per-Client Rate Limiting**: Support for per-IP, per-API-key, and custom key strategies
+- **Rate Limit Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` on every response, `Retry-After` on 429
 
 ## Installation
 
@@ -290,6 +292,19 @@ rateLimitMiddleware := middleware.HTTPWithKeyFunc(
 http.Handle("/api/", rateLimitMiddleware(handler))
 ```
 
+### Rate Limit Headers
+
+Every middleware sets these headers on its responses:
+
+| Header | Value |
+|--------|-------|
+| `X-RateLimit-Limit` | The limiter's burst |
+| `X-RateLimit-Remaining` | Requests the limiter would allow now |
+| `X-RateLimit-Reset` | Unix time, in seconds, when the limiter is full again |
+| `Retry-After` | On a 429 only: seconds until the next request is allowed |
+
+The values come from `kazrl.StatusReporter`, which all three algorithms implement. A limiter of your own that does not implement it gets no headers.
+
 ### Framework-Specific Middleware
 
 #### Gin
@@ -419,6 +434,8 @@ With 10 goroutines on one limiter the time goes to its mutex. Per-client middlew
 | `KeyByIP`                             | 7.5 ns | 0           |
 | `KeyByIPBehindProxies`, 3 hops        | 89 ns  | 1           |
 
+The rate limit headers cost about 160 ns and 5 allocations per request: one request through `HTTPWithKeyFunc` takes 297 ns with them and 134 ns with a limiter that does not report its status.
+
 ## Algorithm Comparison
 
 | Algorithm      | Burst Support | Smoothing | Memory Usage | Best Use Case |
@@ -426,6 +443,31 @@ With 10 goroutines on one limiter the time goes to its mutex. Per-client middlew
 | Token Bucket  | Yes           | No        | Low          | API rate limiting with burst tolerance |
 | Leaky Bucket  | Queued        | Yes       | Low          | Protecting downstream services |
 | Sliding Window| Yes           | No        | High         | Strict rate enforcement |
+
+## Other Libraries
+
+Checked against the source of x/time/rate v0.16.0, httprate v0.16.1 and ulule/limiter v3.11.2:
+
+|                         | kazrl | [x/time/rate](https://pkg.go.dev/golang.org/x/time/rate) | [httprate](https://github.com/go-chi/httprate) | [ulule/limiter](https://github.com/ulule/limiter) |
+|-------------------------|-------|-------------|----------|---------------|
+| Algorithms              | Token bucket, leaky bucket, sliding log | Token bucket | Sliding window counter | Fixed window |
+| Dependencies            | None | None | 1, xxh3 | 4: go-redis, gin, fasthttp, pkg/errors |
+| Middleware              | net/http, Chi, Gin, Echo, Fiber v2 and v3 | None | net/http, so Chi | net/http, Gin, fasthttp |
+| Per-client limits       | Yes | Build your own map | Yes | Yes |
+| Client IP behind a proxy | `X-Forwarded-For` only from the proxies you name | n/a | Your key function; the deprecated `KeyByRealIP` trusts the headers from anyone | With `TrustForwardHeader`, `X-Forwarded-For` and `X-Real-IP` from anyone |
+| Rate limit headers      | `X-RateLimit-*`, `Retry-After` | None | `X-RateLimit-*`, `Retry-After` | `X-RateLimit-*` |
+| `Wait` and `Reserve`    | Yes | Yes | No | No |
+| Limit shared by several instances | No | No | Redis, in httprate-redis | Redis |
+| Idle clients removed    | Idle limiters swept on new keys | n/a | As the window rolls over | Background cleaner, every 30s by default |
+
+kazrl has no shared store: behind a load balancer with N instances, a client gets N times the limit. When the limit must hold across instances, take httprate or ulule/limiter with Redis. For one limiter inside a program, x/time/rate is the standard choice.
+
+`Allow` against x/time/rate with the same rate and burst, medians of 6 runs on an Apple M5, from [frameworktest/compare_test.go](frameworktest/compare_test.go):
+
+|                    | 1 goroutine | 10 goroutines | Allocations |
+|--------------------|-------------|---------------|-------------|
+| kazrl token bucket | 38 ns       | 117 ns        | 0           |
+| x/time/rate        | 43 ns       | 152 ns        | 0           |
 
 ## Testing
 
@@ -443,7 +485,7 @@ go test -race ./...
 cd frameworktest && go test -race ./...
 ```
 
-`frameworktest` is a module of its own, so kazrl itself keeps zero dependencies.
+`frameworktest` is a module of its own, so kazrl itself keeps zero dependencies. The coverage report merges both, since the adapters are covered by the real frameworks: the `coverage` job in [test.yml](.github/workflows/test.yml) shows the commands.
 
 ## Contributing
 

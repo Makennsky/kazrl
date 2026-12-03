@@ -15,6 +15,7 @@ type FiberContext[C any] interface {
 	Get(key string, defaultValue ...string) string
 	Path(override ...string) string
 	Next() error
+	Set(key, val string)
 }
 
 // Fiber creates a rate limiter middleware for Fiber. H must be fiber.Handler:
@@ -24,7 +25,7 @@ type FiberContext[C any] interface {
 //	app.Use(middleware.Fiber[fiber.Ctx, fiber.Handler](limiter))  // v3
 func Fiber[C FiberContext[C], H ~func(C) error](limiter kazrl.RateLimiter) H {
 	return func(c C) error {
-		if !limiter.Allow() {
+		if !allow(limiter, c.Set) {
 			return c.Status(http.StatusTooManyRequests).JSON(map[string]string{
 				"error": "Rate limit exceeded",
 			})
@@ -40,7 +41,7 @@ func FiberWithKeyFunc[C FiberContext[C], H ~func(C) error](limiterFactory func()
 	limiters := NewLimiterMap(limiterFactory)
 
 	return func(c C) error {
-		if !limiters.Get(keyFunc(c)).Allow() {
+		if !allow(limiters.Get(keyFunc(c)), c.Set) {
 			return c.Status(http.StatusTooManyRequests).JSON(map[string]string{
 				"error": "Rate limit exceeded",
 			})

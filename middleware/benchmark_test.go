@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strconv"
@@ -91,5 +92,34 @@ func BenchmarkKeyByIPBehindProxies(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		keyFunc(req)
+	}
+}
+
+// discard is a ResponseWriter that keeps one header map, so the benchmark
+// measures the middleware and not the recorder.
+type discard struct{ h http.Header }
+
+func (w discard) Header() http.Header       { return w.h }
+func (discard) Write(b []byte) (int, error) { return len(b), nil }
+func (discard) WriteHeader(int)             {}
+
+// One allowed request through HTTPWithKeyFunc and KeyByIP, with the rate
+// limit headers and with a limiter that hides its Status.
+func BenchmarkRateLimitHeaders(b *testing.B) {
+	factories := map[string]func() kazrl.RateLimiter{
+		"headers":    newBenchLimiter,
+		"no-headers": func() kazrl.RateLimiter { return struct{ kazrl.RateLimiter }{newBenchLimiter()} },
+	}
+	for name, factory := range factories {
+		b.Run(name, func(b *testing.B) {
+			handler := HTTPWithKeyFunc(factory, KeyByIP)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			w := discard{h: http.Header{}}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				handler.ServeHTTP(w, req)
+			}
+		})
 	}
 }

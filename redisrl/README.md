@@ -41,33 +41,51 @@ Requests pass, and `OnError` gets the error. `FailClosed: true` denies them inst
 
 ## Benchmarks
 
-`Allow` over 1000 keys against Valkey 9.1 in Docker on an Apple M5, the median of three runs:
+`Allow` over 1000 keys against Redis 7.4 on an Apple M5, the median of three runs. The benchmark runs in the Redis container, so Docker's port forwarding, which adds about 180 µs a call, is not in the numbers.
+
+One node:
 
 | Goroutines | Token bucket | Leaky bucket | Sliding window |
 |-----------:|-------------:|-------------:|---------------:|
-| 1 | 225 µs | 203 µs | 213 µs |
-| 16 | 30 µs | 30 µs | 37 µs |
-| 64 | 12.6 µs | 13.3 µs | 13.7 µs |
+| 1 | 34 µs | 32 µs | 32 µs |
+| 16 | 10 µs | 8.4 µs | 9.4 µs |
+| 64 | 6.4 µs | 5.2 µs | 6.2 µs |
 
-Time per call, so lower is better. One goroutine waits a round trip to Redis per call; 64 share the connections and get through 73,000 to 79,000 decisions a second.
+A cluster of three masters:
+
+| Goroutines | Token bucket | Leaky bucket | Sliding window |
+|-----------:|-------------:|-------------:|---------------:|
+| 1 | 40 µs | 39 µs | 41 µs |
+| 16 | 4.9 µs | 4.9 µs | 6.6 µs |
+| 64 | 2.7 µs | 2.7 µs | 3.3 µs |
+
+Time per call, so lower is better. One goroutine waits a round trip per call. A decision takes Redis about 5 µs of CPU, by `INFO commandstats`, so one node tops out near 200,000 decisions a second; 64 goroutines get 155,000 to 190,000. A cluster spreads the keys over its masters, and three get 300,000 to 370,000.
 
 ```bash
 KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench Allow -cpu 1,16,64 -count 3
+```
+
+To leave Docker's network out, run the test binary in the Redis container:
+
+```bash
+CGO_ENABLED=0 GOOS=linux go test -c -o redisrl.test
+docker cp redisrl.test redis:/
+docker exec -e KAZRL_REDIS_ADDR=127.0.0.1:6379 redis /redisrl.test -test.run '^$' -test.bench Allow -test.cpu 1,16,64 -test.count 3
 ```
 
 ## Why rueidis
 
 A limiter sends one small script per request, from many goroutines at once. rueidis pipelines concurrent commands over shared connections by default, where a connection pool sends one command per connection at a time.
 
-The same four commands as the token bucket's script, on the same Valkey, the median of three runs:
+The same four commands as the token bucket's script, on the same node, the median of three runs:
 
 | Goroutines | rueidis v1.0.74 | go-redis v9.24 |
 |-----------:|----------------:|---------------:|
-| 1 | 200 µs | 228 µs |
-| 16 | 27 µs | 35 µs |
-| 64 | 13.5 µs | 20 µs |
+| 1 | 31 µs | 30 µs |
+| 16 | 5.7 µs | 9.2 µs |
+| 64 | 3.7 µs | 8.1 µs |
 
-With 64 goroutines rueidis serves about 1.5 times as many scripts. The comparison lives in [frameworktest](../frameworktest/redisclients_test.go), so go-redis stays out of this module's dependencies:
+One goroutine waits the same round trip with either client. With 16 goroutines rueidis serves 1.6 times as many scripts, with 64 2.2 times. The comparison lives in [frameworktest](../frameworktest/redisclients_test.go), so go-redis stays out of this module's dependencies:
 
 ```bash
 cd frameworktest && KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench RedisClients -cpu 1,16,64 -count 3

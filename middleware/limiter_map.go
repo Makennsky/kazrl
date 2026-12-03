@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // LimiterMap manages per-key rate limiters. Adding a key also drops, at most

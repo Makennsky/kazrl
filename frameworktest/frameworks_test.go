@@ -9,11 +9,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Makennsky/kazrl"
-	"github.com/Makennsky/kazrl/middleware"
 	"github.com/gin-gonic/gin"
 	"github.com/gofiber/fiber/v2"
 	"github.com/labstack/echo/v4"
+	"github.com/makennsky/kazrl"
+	"github.com/makennsky/kazrl/middleware"
 )
 
 // One request per client, then 429 for the next second.

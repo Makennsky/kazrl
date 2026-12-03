@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/Makennsky/kazrl"
-	"github.com/Makennsky/kazrl/middleware"
+	"github.com/makennsky/kazrl"
+	"github.com/makennsky/kazrl/middleware"
 )
 
 // Example of basic HTTP middleware usage

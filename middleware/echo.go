@@ -3,7 +3,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/Makennsky/kazrl"
+	"github.com/makennsky/kazrl"
 )
 
 // EchoContext is the part of echo.Context the Echo middleware uses.

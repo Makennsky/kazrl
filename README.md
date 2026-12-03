@@ -1,8 +1,8 @@
 # kazrl
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/Makennsky/kazrl.svg)](https://pkg.go.dev/github.com/Makennsky/kazrl)
-[![Test](https://github.com/Makennsky/kazrl/actions/workflows/test.yml/badge.svg)](https://github.com/Makennsky/kazrl/actions/workflows/test.yml)
-[![Release](https://img.shields.io/github/v/release/Makennsky/kazrl)](https://github.com/Makennsky/kazrl/releases/latest)
+[![Go Reference](https://pkg.go.dev/badge/github.com/makennsky/kazrl.svg)](https://pkg.go.dev/github.com/makennsky/kazrl)
+[![Test](https://github.com/makennsky/kazrl/actions/workflows/test.yml/badge.svg)](https://github.com/makennsky/kazrl/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/makennsky/kazrl)](https://github.com/makennsky/kazrl/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding window behind one interface, with middleware for net/http, Gin, Echo, Fiber and Chi.
@@ -20,8 +20,10 @@ Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding wind
 ## Installation
 
 ```bash
-go get github.com/Makennsky/kazrl
+go get github.com/makennsky/kazrl
 ```
+
+Up to v0.1.2 the module was `github.com/Makennsky/kazrl`. To move, replace the import path and run `go get github.com/makennsky/kazrl@latest`.
 
 ## Quick Start
 
@@ -30,7 +32,7 @@ package main
 
 import (
     "fmt"
-    "github.com/Makennsky/kazrl"
+    "github.com/makennsky/kazrl"
 )
 
 func main() {
@@ -212,8 +214,8 @@ if limiter.AllowN(10) {
 ```go
 import (
     "net/http"
-    "github.com/Makennsky/kazrl"
-    "github.com/Makennsky/kazrl/middleware"
+    "github.com/makennsky/kazrl"
+    "github.com/makennsky/kazrl/middleware"
 )
 
 func main() {
@@ -293,7 +295,7 @@ http.Handle("/api/", rateLimitMiddleware(handler))
 #### Gin
 
 ```go
-import "github.com/Makennsky/kazrl/middleware"
+import "github.com/makennsky/kazrl/middleware"
 
 r := gin.Default()
 
@@ -315,7 +317,7 @@ r.Use(middleware.GinWithKeyFunc(
 #### Echo
 
 ```go
-import "github.com/Makennsky/kazrl/middleware"
+import "github.com/makennsky/kazrl/middleware"
 
 e := echo.New()
 
@@ -336,7 +338,7 @@ e.Use(middleware.EchoWithKeyFunc[echo.Context, echo.HandlerFunc](
 #### Fiber
 
 ```go
-import "github.com/Makennsky/kazrl/middleware"
+import "github.com/makennsky/kazrl/middleware"
 
 app := fiber.New()
 
@@ -349,7 +351,7 @@ The second type argument must be `fiber.Handler`: `app.Use` accepts no other fun
 #### Chi
 
 ```go
-import "github.com/Makennsky/kazrl/middleware"
+import "github.com/makennsky/kazrl/middleware"
 
 r := chi.NewRouter()
 
@@ -455,4 +457,4 @@ MIT License - see LICENSE file for details
 
 ## Author
 
-Maksat - [GitHub](https://github.com/Makennsky)
+Maksat - [GitHub](https://github.com/makennsky)

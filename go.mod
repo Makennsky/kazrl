@@ -1,4 +1,3 @@
-// Deprecated: use github.com/makennsky/kazrl instead.
-module github.com/Makennsky/kazrl
+module github.com/makennsky/kazrl
 
 go 1.24

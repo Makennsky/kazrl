@@ -1,15 +1,15 @@
-module github.com/Makennsky/kazrl/frameworktest
+module github.com/makennsky/kazrl/frameworktest
 
 go 1.26.0
 
-replace github.com/Makennsky/kazrl => ../
+replace github.com/makennsky/kazrl => ../
 
 require (
-	github.com/Makennsky/kazrl v0.0.0-00010101000000-000000000000
 	github.com/gin-gonic/gin v1.12.0
 	github.com/gofiber/fiber/v2 v2.52.16
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/labstack/echo/v4 v4.16.6
+	github.com/makennsky/kazrl v0.0.0-00010101000000-000000000000
 )
 
 require (

@@ -5,6 +5,7 @@
 [![codecov](https://codecov.io/gh/makennsky/kazrl/graph/badge.svg)](https://codecov.io/gh/makennsky/kazrl)
 [![Release](https://img.shields.io/github/v/release/makennsky/kazrl)](https://github.com/makennsky/kazrl/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Mentioned in Awesome Go](https://awesome.re/mentioned-badge.svg)](https://github.com/avelino/awesome-go)
 
 Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding window behind one interface, with middleware for net/http, Gin, Echo, Fiber and Chi.
 

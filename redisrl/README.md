@@ -39,19 +39,41 @@ http.Handle("/api/", middleware.HTTPWithLimiters(limiters, middleware.KeyByIP)(a
 
 Requests pass, and `OnError` gets the error. `FailClosed: true` denies them instead. `Timeout` bounds each call that takes no context, 100ms by default; `Wait` and `WaitN` use the caller's context.
 
+## Benchmarks
+
+`Allow` over 1000 keys against Valkey 9.1 in Docker on an Apple M5, the median of three runs:
+
+| Goroutines | Token bucket | Leaky bucket | Sliding window |
+|-----------:|-------------:|-------------:|---------------:|
+| 1 | 225 µs | 203 µs | 213 µs |
+| 16 | 30 µs | 30 µs | 37 µs |
+| 64 | 12.6 µs | 13.3 µs | 13.7 µs |
+
+Time per call, so lower is better. One goroutine waits a round trip to Redis per call; 64 share the connections and get through 73,000 to 79,000 decisions a second.
+
+```bash
+KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench Allow -cpu 1,16,64 -count 3
+```
+
 ## Why rueidis
 
 A limiter sends one small script per request, from many goroutines at once. rueidis pipelines concurrent commands over shared connections by default, where a connection pool sends one command per connection at a time.
 
-The same four-command script against Valkey 9.1 in Docker on an Apple M5:
+The same four commands as the token bucket's script, on the same Valkey, the median of three runs:
 
 | Goroutines | rueidis v1.0.74 | go-redis v9.24 |
-|-----------:|--------:|------------:|
-| 1 | 202 µs | 193 µs |
-| 16 | 27 µs | 32 µs |
-| 64 | 10 µs | 20 µs |
+|-----------:|----------------:|---------------:|
+| 1 | 200 µs | 228 µs |
+| 16 | 27 µs | 35 µs |
+| 64 | 13.5 µs | 20 µs |
 
-Time per script, so lower is better; with many requests in flight rueidis serves about twice as many. `rueidis.NewClient` also connects to a single node, a cluster or a sentinel with the same options, and `Lua.Exec` loads the script on first use.
+With 64 goroutines rueidis serves about 1.5 times as many scripts. The comparison lives in [frameworktest](../frameworktest/redisclients_test.go), so go-redis stays out of this module's dependencies:
+
+```bash
+cd frameworktest && KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench RedisClients -cpu 1,16,64 -count 3
+```
+
+`rueidis.NewClient` also connects to a single node, a cluster or a sentinel with the same options, and `Lua.Exec` loads the script on first use.
 
 An app on go-redis opens a second client, a rueidis one, to the same Redis.
 

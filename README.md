@@ -18,6 +18,7 @@ Zero-dependency rate limiter for Go: token bucket, leaky bucket and sliding wind
 - **Ready-to-Use Middleware**: Built-in middleware for net/http, Gin, Echo, Fiber v2 and v3, and Chi, tested against the real frameworks
 - **Per-Client Rate Limiting**: Support for per-IP, per-API-key, and custom key strategies
 - **Rate Limit Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` on every response, `Retry-After` on 429
+- **Distributed Limits**: one limit across every instance through Redis, in the separate [redisrl](redisrl/README.md) module
 
 ## Installation
 
@@ -419,6 +420,26 @@ if !userLimiters.Get(userID).Allow() {
 ```
 
 `LimiterMap` is safe for concurrent use, gives every key exactly one limiter and drops the idle ones.
+
+## Distributed Rate Limiting
+
+Each limiter above lives in one process, so behind a load balancer every instance counts on its own. [redisrl](redisrl/README.md) keeps the same algorithms in Redis, one Lua script per decision:
+
+```bash
+go get github.com/makennsky/kazrl/redisrl
+```
+
+```go
+limiters := redisrl.New(redisrl.Config{
+    Config: kazrl.Config{Algorithm: kazrl.TokenBucket, Rate: 10, Burst: 20},
+    Client: client, // a rueidis.Client
+    Prefix: "ratelimit:api:",
+})
+
+http.Handle("/api/", middleware.HTTPWithLimiters(limiters, middleware.KeyByIP)(handler))
+```
+
+It is a module of its own, so the core keeps zero dependencies.
 
 ## Benchmarks
 

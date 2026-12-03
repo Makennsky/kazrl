@@ -524,7 +524,7 @@ cd frameworktest && go test -race ./...
 
 Contributions are welcome! Please feel free to submit a Pull Request.
 
-Merging a pull request that changes the library's Go code releases a new patch version once CI passes on master. Label the pull request `release:minor` or `release:major` for a bigger bump.
+Merged changes collect on master. A pull request labelled `release:patch`, `release:minor` or `release:major` releases them once CI passes on master: each module whose Go code changed since its last tag gets the next version.
 
 ## License
 

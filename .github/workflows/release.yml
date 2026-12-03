@@ -1,8 +1,9 @@
 name: Release
 
-# Once Test passes on master, release what was merged: a patch version by
-# default, minor or major when the merged pull request carries the
-# release:minor or release:major label. Each module is released on its own:
+# Once Test passes on master, release what was merged when the merged pull
+# request carries a release:patch, release:minor or release:major label.
+# Without one nothing is released, so changes collect on master until a
+# labelled pull request releases them. Each module is released on its own:
 # the core as vX.Y.Z, redisrl as redisrl/vX.Y.Z, starting at v0.1.0. Changes
 # outside a module's Go code release nothing.
 on:
@@ -34,6 +35,12 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           labels=" $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[].labels[].name] | join(" ")') "
+          case "$labels" in
+            *" release:major "*) bump=major ;;
+            *" release:minor "*) bump=minor ;;
+            *" release:patch "*) bump=patch ;;
+            *) echo "The merged pull request has no release label, nothing to release."; exit 0 ;;
+          esac
 
           # release DIR PREFIX PATHSPEC...: tag the module in DIR as PREFIX+vX.Y.Z
           # when PATHSPEC changed since its last tag.
@@ -48,10 +55,10 @@ jobs:
               return
             else
               IFS=. read -r major minor patch <<< "${last#"${prefix}v"}"
-              case "$labels" in
-                *" release:major "*) next="v$((major + 1)).0.0" ;;
-                *" release:minor "*) next="v$major.$((minor + 1)).0" ;;
-                *) next="v$major.$minor.$((patch + 1))" ;;
+              case "$bump" in
+                major) next="v$((major + 1)).0.0" ;;
+                minor) next="v$major.$((minor + 1)).0" ;;
+                patch) next="v$major.$minor.$((patch + 1))" ;;
               esac
             fi
 

@@ -5,13 +5,16 @@ package redisrl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/makennsky/kazrl"
+	"github.com/makennsky/kazrl/middleware"
 	"github.com/redis/rueidis"
 )
 
@@ -31,20 +34,39 @@ type Config struct {
 	// Reserve, ReserveN and Status. 100ms when zero.
 	Timeout time.Duration
 
-	// FailClosed denies requests while Redis fails. By default they pass.
+	// FailClosed denies requests while Redis fails and no Fallback is set.
+	// By default they pass.
 	FailClosed bool
+
+	// Fallback, when set, decides while Redis fails: a limit per instance,
+	// such as a middleware.LimiterMap with the shared limit divided by the
+	// instance count. Redis never learns what it admitted.
+	Fallback middleware.Limiters
 
 	// OnError, when set, is called with every Redis error.
 	OnError func(error)
 }
 
 // Limiters hands out the limiter of a key. It implements middleware.Limiters.
+//
+// Once Redis has failed at least 5 calls in a row over a Timeout, its
+// limiters skip Redis for a second and decide as on an error, without
+// calling OnError; then one call tries Redis again. A success in between,
+// such as a key on another node of a cluster, keeps them calling Redis.
 type Limiters struct {
 	client     rueidis.Client
 	prefix     string
 	timeout    time.Duration
 	failClosed bool
+	fallback   middleware.Limiters
 	onError    func(error)
+
+	breakAfter   int32         // errors in a row that open the breaker
+	failingFor   time.Duration // and how long they must go on
+	breakFor     time.Duration // how long it stays open
+	failures     atomic.Int32  // errors in a row
+	failingSince atomic.Int64  // unix nanoseconds of the first, 0 after a success
+	openUntil    atomic.Int64  // unix nanoseconds, 0 while closed
 
 	burst   int
 	sliding bool // ReserveN above the burst never fits, as in the core
@@ -76,7 +98,11 @@ func New(cfg Config) *Limiters {
 		prefix:     cfg.Prefix,
 		timeout:    cfg.Timeout,
 		failClosed: cfg.FailClosed,
+		fallback:   cfg.Fallback,
 		onError:    cfg.OnError,
+		breakAfter: 5,
+		failingFor: cfg.Timeout,
+		breakFor:   time.Second,
 		burst:      cfg.Burst,
 	}
 	burst := strconv.Itoa(cfg.Burst)
@@ -107,6 +133,9 @@ func formatFloat(x float64) string {
 	return strconv.FormatFloat(x, 'f', -1, 64)
 }
 
+// errOpen stands for the Redis call a call skips while the breaker is open.
+var errOpen = errors.New("redisrl: Redis failed repeatedly, skipping it for now")
+
 // Script modes, ARGV[4].
 const (
 	report  = "0"
@@ -125,11 +154,17 @@ type limiter struct {
 }
 
 // run runs the script and keeps the status it reports. While Redis fails,
-// the status holds only the limit.
+// the status holds only the limit. While the breaker is open it returns
+// errOpen without calling Redis.
 func (k *limiter) run(ctx context.Context, n int, mode string) (allowed bool, wait time.Duration, err error) {
-	r, err := k.l.script.Exec(ctx, k.l.client, []string{k.key}, []string{k.l.params[0], k.l.params[1], strconv.Itoa(n), mode}).AsIntSlice()
-	if err == nil && len(r) != 5 {
-		err = fmt.Errorf("redisrl: the script returned %d values, want 5", len(r))
+	var r []int64
+	if k.l.closed() {
+		r, err = k.l.script.Exec(ctx, k.l.client, []string{k.key}, []string{k.l.params[0], k.l.params[1], strconv.Itoa(n), mode}).AsIntSlice()
+		if err == nil && len(r) != 5 {
+			err = fmt.Errorf("redisrl: the script returned %d values, want 5", len(r))
+		}
+	} else {
+		err = errOpen
 	}
 	status := kazrl.Status{Limit: k.l.burst}
 	if err == nil {
@@ -150,16 +185,69 @@ func (k *limiter) runTimeout(n int, mode string) (bool, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), k.l.timeout)
 	defer cancel()
 	allowed, wait, err := k.run(ctx, n, mode)
-	if err != nil {
-		k.l.report(err)
-	}
+	k.l.record(err)
 	return allowed, wait, err
 }
 
-// report passes a Redis error to OnError.
-func (l *Limiters) report(err error) {
-	if l.onError != nil {
-		l.onError(err)
+// closed reports whether a call may go to Redis: the breaker is closed, or
+// its time is up and this call is the one that tries Redis. That call holds
+// the breaker open for its timeout, so the others keep skipping meanwhile.
+func (l *Limiters) closed() bool {
+	until := l.openUntil.Load()
+	if until == 0 {
+		return true
+	}
+	now := time.Now().UnixNano()
+	return now >= until && l.openUntil.CompareAndSwap(until, now+int64(l.timeout))
+}
+
+// record counts the outcome of a call for the breaker and passes a Redis
+// error to OnError.
+func (l *Limiters) record(err error) {
+	switch {
+	case err == nil:
+		// Loads first, so a healthy limiter writes no shared memory.
+		if l.failures.Load() != 0 {
+			l.failures.Store(0)
+		}
+		if l.failingSince.Load() != 0 {
+			l.failingSince.Store(0)
+		}
+		if l.openUntil.Load() != 0 {
+			l.openUntil.Store(0)
+		}
+	case err == errOpen:
+	default:
+		if l.onError != nil {
+			l.onError(err)
+		}
+		now := time.Now().UnixNano()
+		l.failingSince.CompareAndSwap(0, now)
+		if l.failures.Add(1) >= l.breakAfter {
+			// 0 when a success has just cleared it.
+			if since := l.failingSince.Load(); since != 0 && now-since >= int64(l.failingFor) {
+				l.openUntil.Store(now + int64(l.breakFor))
+			}
+		}
+	}
+}
+
+// local returns the Fallback's limiter of this key, or nil without one.
+func (k *limiter) local() kazrl.RateLimiter {
+	if k.l.fallback == nil {
+		return nil
+	}
+	return k.l.fallback.Get(k.key[len(k.l.prefix):])
+}
+
+// keepStatus keeps what the Fallback's limiter reports, so the headers
+// follow the limit that decided.
+func (k *limiter) keepStatus(local kazrl.RateLimiter) {
+	if r, ok := local.(kazrl.StatusReporter); ok {
+		status := r.Status()
+		k.mu.Lock()
+		k.status, k.known = status, true
+		k.mu.Unlock()
 	}
 }
 
@@ -171,10 +259,15 @@ func (k *limiter) Allow() bool {
 // AllowN checks if n requests are allowed.
 func (k *limiter) AllowN(n int) bool {
 	allowed, _, err := k.runTimeout(n, admit)
-	if err != nil {
-		return !k.l.failClosed
+	if err == nil {
+		return allowed
 	}
-	return allowed
+	if local := k.local(); local != nil {
+		allowed = local.AllowN(n)
+		k.keepStatus(local)
+		return allowed
+	}
+	return !k.l.failClosed
 }
 
 // Wait blocks until a single request is allowed or ctx is done.
@@ -183,7 +276,8 @@ func (k *limiter) Wait(ctx context.Context) error {
 }
 
 // WaitN blocks until n requests are allowed or ctx is done. While Redis
-// fails it returns at once: the error with FailClosed, nil without.
+// fails the Fallback waits; without one it returns at once: the error with
+// FailClosed, nil without.
 func (k *limiter) WaitN(ctx context.Context, n int) error {
 	if k.l.sliding && n > k.l.burst {
 		return fmt.Errorf("kazrl: WaitN(n=%d) exceeds the window's %d requests", n, k.l.burst)
@@ -195,12 +289,18 @@ func (k *limiter) WaitN(ctx context.Context, n int) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		k.l.report(err)
+		k.l.record(err)
+		if local := k.local(); local != nil {
+			err = local.WaitN(ctx, n)
+			k.keepStatus(local)
+			return err
+		}
 		if k.l.failClosed {
 			return err
 		}
 		return nil
 	}
+	k.l.record(nil)
 	if wait == 0 {
 		return nil
 	}
@@ -222,17 +322,26 @@ func (k *limiter) Reserve() time.Duration {
 }
 
 // ReserveN reserves n requests and returns the duration to wait until then.
-// While Redis fails it returns 0, or math.MaxInt64 with FailClosed.
+// While Redis fails the Fallback reserves; without one it returns 0, or
+// math.MaxInt64 with FailClosed.
 func (k *limiter) ReserveN(n int) time.Duration {
 	if k.l.sliding && n > k.l.burst {
 		return math.MaxInt64
 	}
 
 	_, wait, err := k.runTimeout(n, reserve)
-	if err != nil && k.l.failClosed {
+	if err == nil {
+		return wait
+	}
+	if local := k.local(); local != nil {
+		wait = local.ReserveN(n)
+		k.keepStatus(local)
+		return wait
+	}
+	if k.l.failClosed {
 		return math.MaxInt64
 	}
-	return wait
+	return 0
 }
 
 // Status reports what the last call of this limiter saw, so the middleware
@@ -246,7 +355,11 @@ func (k *limiter) Status() kazrl.Status {
 		return status
 	}
 
-	k.runTimeout(0, report)
+	if _, _, err := k.runTimeout(0, report); err != nil {
+		if local := k.local(); local != nil {
+			k.keepStatus(local)
+		}
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.status

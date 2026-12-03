@@ -214,29 +214,55 @@ func TestNewConfig(t *testing.T) {
 	}
 }
 
+// TestConcurrentAccess hammers each limiter from many goroutines with Allow,
+// AllowN and Reserve. Nothing refills at this rate during the test, so
+// exactly the burst passes: more is over-admission, less a lost slot.
 func TestConcurrentAccess(t *testing.T) {
-	limiter := NewTokenBucket(100, 10)
+	const burst, goroutines, calls = 100, 64, 50
+	limiters := map[string]func() RateLimiter{
+		"TokenBucket":   func() RateLimiter { return NewTokenBucket(0.001, burst) },
+		"LeakyBucket":   func() RateLimiter { return NewLeakyBucket(0.001, burst) },
+		"SlidingWindow": func() RateLimiter { return NewSlidingWindow(0.001, burst) },
+	}
 
+	for name, newLimiter := range limiters {
+		t.Run(name, func(t *testing.T) {
+			if got := admitConcurrently(newLimiter(), goroutines, calls); got != burst {
+				t.Errorf("expected exactly %d admitted, got %d", burst, got)
+			}
+		})
+	}
+}
+
+// admitConcurrently calls the limiter from goroutines, calls times each,
+// and returns how many requests it let through right away.
+func admitConcurrently(limiter RateLimiter, goroutines, calls int) int64 {
+	var admitted atomic.Int64
 	var wg sync.WaitGroup
-	var allowed atomic.Int32
-
-	// Launch 100 goroutines trying to get permission
-	for i := 0; i < 100; i++ {
+	for g := 0; g < goroutines; g++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if limiter.Allow() {
-				allowed.Add(1)
+			for i := 0; i < calls; i++ {
+				switch i % 3 {
+				case 0:
+					if limiter.AllowN(2) {
+						admitted.Add(2)
+					}
+				case 1:
+					if limiter.Allow() {
+						admitted.Add(1)
+					}
+				case 2:
+					if limiter.Reserve() == 0 {
+						admitted.Add(1)
+					}
+				}
 			}
 		}()
 	}
-
 	wg.Wait()
-
-	// Should allow exactly burst amount initially
-	if got := allowed.Load(); got != 10 {
-		t.Errorf("expected 10 allowed requests, got %d", got)
-	}
+	return admitted.Load()
 }
 
 func TestReserve(t *testing.T) {

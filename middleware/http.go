@@ -37,8 +37,12 @@ func HTTPFunc(limiter kazrl.RateLimiter) func(http.HandlerFunc) http.HandlerFunc
 // HTTPWithKeyFunc creates a per-client rate limiter middleware using a key extraction function.
 // Common key functions: by IP, by user ID, by API key, etc.
 func HTTPWithKeyFunc(limiterFactory func() kazrl.RateLimiter, keyFunc func(*http.Request) string) func(http.Handler) http.Handler {
-	limiters := NewLimiterMap(limiterFactory)
+	return HTTPWithLimiters(NewLimiterMap(limiterFactory), keyFunc)
+}
 
+// HTTPWithLimiters creates a per-client rate limiter middleware that limits
+// each request by limiters.Get(keyFunc(r)).
+func HTTPWithLimiters(limiters Limiters, keyFunc func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !allow(limiters.Get(keyFunc(r)), w.Header().Set) {

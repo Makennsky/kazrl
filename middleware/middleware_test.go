@@ -410,3 +410,32 @@ func BenchmarkHTTPWithKeyFunc(b *testing.B) {
 		wrappedHandler.ServeHTTP(w, req)
 	}
 }
+
+// limitersFunc adapts a function to Limiters.
+type limitersFunc func(key string) kazrl.RateLimiter
+
+func (f limitersFunc) Get(key string) kazrl.RateLimiter { return f(key) }
+
+func TestHTTPWithLimiters(t *testing.T) {
+	// Both keys get the one limiter, as from a store all instances share.
+	shared := kazrl.NewTokenBucket(1, 1)
+	var keys []string
+	handler := HTTPWithLimiters(limitersFunc(func(key string) kazrl.RateLimiter {
+		keys = append(keys, key)
+		return shared
+	}), KeyByPath)(ok)
+
+	codes := []int{}
+	for _, path := range []string{"/a", "/b"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		codes = append(codes, w.Code)
+	}
+
+	if len(keys) != 2 || keys[0] != "/a" || keys[1] != "/b" {
+		t.Errorf("expected Get with keys /a and /b, got %q", keys)
+	}
+	if codes[0] != http.StatusOK || codes[1] != http.StatusTooManyRequests {
+		t.Errorf("expected 200 then 429 from the shared limiter, got %v", codes)
+	}
+}

@@ -8,6 +8,12 @@ import (
 	"github.com/makennsky/kazrl"
 )
 
+// Limiters returns the rate limiter of a key. *LimiterMap implements it; a
+// store shared by several instances of a service can too.
+type Limiters interface {
+	Get(key string) kazrl.RateLimiter
+}
+
 // LimiterMap manages per-key rate limiters. Adding a key also drops, at most
 // once a minute, every limiter that reports kazrl.Idler.Idle: it is back in
 // its initial state, so a new one decides the same. The map therefore holds

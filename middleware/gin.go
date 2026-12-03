@@ -34,8 +34,14 @@ func Gin[C GinContext](limiter kazrl.RateLimiter) func(C) {
 //
 //	r.Use(middleware.GinWithKeyFunc(factory, middleware.GinKeyByIP[*gin.Context]))
 func GinWithKeyFunc[C GinContext](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) func(C) {
-	limiters := NewLimiterMap(limiterFactory)
+	return GinWithLimiters(NewLimiterMap(limiterFactory), keyFunc)
+}
 
+// GinWithLimiters creates a per-client rate limiter middleware for Gin that
+// limits each request by limiters.Get(keyFunc(c)):
+//
+//	r.Use(middleware.GinWithLimiters(limiters, middleware.GinKeyByIP[*gin.Context]))
+func GinWithLimiters[C GinContext](limiters Limiters, keyFunc func(C) string) func(C) {
 	return func(c C) {
 		if !allow(limiters.Get(keyFunc(c)), c.Header) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, map[string]string{

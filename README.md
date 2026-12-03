@@ -258,6 +258,17 @@ middleware.KeyByIPBehindProxies(netip.MustParsePrefix("10.0.0.0/8"))
 
 A limiter that is back in its initial state is dropped from the per-key map, at most once a minute, so the map holds only the keys seen within about one window.
 
+`HTTPWithLimiters` takes the per-key limiters instead of a factory: any type with `Get(key string) kazrl.RateLimiter`, such as a `LimiterMap` you keep to read its size. `GinWithLimiters`, `EchoWithLimiters` and `FiberWithLimiters` do the same for the frameworks.
+
+```go
+limiters := middleware.NewLimiterMap(func() kazrl.RateLimiter {
+    return kazrl.NewTokenBucket(10, 20)
+})
+http.Handle("/api/", middleware.HTTPWithLimiters(limiters, middleware.KeyByIP)(handler))
+
+log.Printf("%d clients within the last window", limiters.Size())
+```
+
 ### Per-API-Key Rate Limiting
 
 ```go

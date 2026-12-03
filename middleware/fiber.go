@@ -38,8 +38,14 @@ func Fiber[C FiberContext[C], H ~func(C) error](limiter kazrl.RateLimiter) H {
 //
 //	app.Use(middleware.FiberWithKeyFunc[*fiber.Ctx, fiber.Handler](factory, middleware.FiberKeyByIP))
 func FiberWithKeyFunc[C FiberContext[C], H ~func(C) error](limiterFactory func() kazrl.RateLimiter, keyFunc func(C) string) H {
-	limiters := NewLimiterMap(limiterFactory)
+	return FiberWithLimiters[C, H](NewLimiterMap(limiterFactory), keyFunc)
+}
 
+// FiberWithLimiters creates a per-client rate limiter middleware for Fiber
+// that limits each request by limiters.Get(keyFunc(c)):
+//
+//	app.Use(middleware.FiberWithLimiters[*fiber.Ctx, fiber.Handler](limiters, middleware.FiberKeyByIP))
+func FiberWithLimiters[C FiberContext[C], H ~func(C) error](limiters Limiters, keyFunc func(C) string) H {
 	return func(c C) error {
 		if !allow(limiters.Get(keyFunc(c)), c.Set) {
 			return c.Status(http.StatusTooManyRequests).JSON(map[string]string{

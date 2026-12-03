@@ -2,6 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/makennsky/kazrl.svg)](https://pkg.go.dev/github.com/makennsky/kazrl)
 [![Test](https://github.com/makennsky/kazrl/actions/workflows/test.yml/badge.svg)](https://github.com/makennsky/kazrl/actions/workflows/test.yml)
+[![codecov](https://codecov.io/gh/makennsky/kazrl/graph/badge.svg)](https://codecov.io/gh/makennsky/kazrl)
 [![Release](https://img.shields.io/github/v/release/makennsky/kazrl)](https://github.com/makennsky/kazrl/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -457,7 +458,7 @@ go test -race ./...
 cd frameworktest && go test -race ./...
 ```
 
-`frameworktest` is a module of its own, so kazrl itself keeps zero dependencies.
+`frameworktest` is a module of its own, so kazrl itself keeps zero dependencies. The coverage report merges both, since the adapters are covered by the real frameworks: the `coverage` job in [test.yml](.github/workflows/test.yml) shows the commands.
 
 ## Contributing
 

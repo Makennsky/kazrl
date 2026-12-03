@@ -33,7 +33,7 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           last=$(git describe --tags --abbrev=0 --match 'v*' "$SHA")
-          if [ -z "$(git diff --name-only "$last" "$SHA" -- '*.go' go.mod go.sum ':(exclude)frameworktest')" ]; then
+          if [ -z "$(git diff --name-only "$last" "$SHA" -- '*.go' go.mod go.sum ':(exclude)*_test.go' ':(exclude)frameworktest')" ]; then
             echo "No library code changed since $last, nothing to release."
             exit 0
           fi

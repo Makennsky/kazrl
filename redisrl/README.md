@@ -54,7 +54,7 @@ limiters := redisrl.New(redisrl.Config{
 
 While Redis fails, each instance holds its share of the limit and the headers report it. Redis never learns what the fallback admitted.
 
-Once Redis has failed 5 calls in a row over a `Timeout`, the limiters stop calling it for a second and decide as above, without calling `OnError`; then one request tries Redis again. Without this, a paused Redis or a host gone without a reset costs every request the whole `Timeout`. A success in between keeps them calling Redis, so in a cluster a dead master fails only its own keys: those wait the `Timeout` each, and the keys of healthy masters go on as before.
+Once Redis has failed 5 calls in a row over a `Timeout`, the limiters stop calling it for 250ms and decide as above, without calling `OnError`; then one request tries Redis again. Without this, a paused Redis or a host gone without a reset costs every request the whole `Timeout`. A success in between keeps them calling Redis, so in a cluster a dead master fails only its own keys: those wait the `Timeout` each, and the keys of healthy masters go on as before.
 
 On a cluster of three masters with a replica each, a master killed under 300,000 decisions a second lost no admission: its replica had every counter. Its keys failed for `cluster-node-timeout` plus 3 to 4 seconds while the replica took over, 19s at the default 15s and 8s at 5s, and the whole cluster refused for about a second before the promotion, as `cluster-require-full-coverage` asks. A planned `CLUSTER FAILOVER` gave no error. Replication is asynchronous, so over a network a crash can lose the admissions of the last few milliseconds. A node with no replica and no persistence starts with empty counters after a restart.
 

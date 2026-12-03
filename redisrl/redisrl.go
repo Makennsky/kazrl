@@ -50,7 +50,7 @@ type Config struct {
 // Limiters hands out the limiter of a key. It implements middleware.Limiters.
 //
 // Once Redis has failed at least 5 calls in a row over a Timeout, its
-// limiters skip Redis for a second and decide as on an error, without
+// limiters skip Redis for 250ms and decide as on an error, without
 // calling OnError; then one call tries Redis again. A success in between,
 // such as a key on another node of a cluster, keeps them calling Redis.
 type Limiters struct {
@@ -102,7 +102,7 @@ func New(cfg Config) *Limiters {
 		onError:    cfg.OnError,
 		breakAfter: 5,
 		failingFor: cfg.Timeout,
-		breakFor:   time.Second,
+		breakFor:   250 * time.Millisecond,
 		burst:      cfg.Burst,
 	}
 	burst := strconv.Itoa(cfg.Burst)

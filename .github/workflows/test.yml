@@ -12,6 +12,16 @@ jobs:
       matrix:
         go-version: ['1.24.x', oldstable, stable] # go.mod's minimum and the two supported releases
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+        - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
     steps:
     - uses: actions/checkout@v4
 
@@ -25,6 +35,12 @@ jobs:
 
     - name: Framework adapters
       working-directory: frameworktest
+      run: go test -v -race ./...
+
+    - name: Redis module
+      working-directory: redisrl
+      env:
+        KAZRL_REDIS_ADDR: localhost:6379
       run: go test -v -race ./...
 
   coverage:
@@ -41,14 +57,15 @@ jobs:
         go-version: stable
 
     # The adapters run against the real frameworks in frameworktest, so its
-    # coverage of the library is merged into the report.
+    # coverage of the library is merged into the report, and so is redisrl's.
     - name: Measure coverage
       run: |
-        mkdir -p cov/root cov/frameworks
+        mkdir -p cov/root cov/frameworks cov/redis
         go test -cover -coverpkg=./... ./... -args -test.gocoverdir="$PWD/cov/root"
         (cd frameworktest && go test -cover -coverpkg=github.com/makennsky/kazrl/... ./... -args -test.gocoverdir="$PWD/../cov/frameworks")
-        go tool covdata percent -i=cov/root,cov/frameworks
-        go tool covdata textfmt -i=cov/root,cov/frameworks -o coverage.txt
+        (cd redisrl && go test -cover -coverpkg=github.com/makennsky/kazrl/redisrl/... ./... -args -test.gocoverdir="$PWD/../cov/redis")
+        go tool covdata percent -i=cov/root,cov/frameworks,cov/redis
+        go tool covdata textfmt -i=cov/root,cov/frameworks,cov/redis -o coverage.txt
 
     - name: Upload coverage
       uses: codecov/codecov-action@v7

@@ -39,6 +39,20 @@ http.Handle("/api/", middleware.HTTPWithLimiters(limiters, middleware.KeyByIP)(a
 
 Requests pass, and `OnError` gets the error. `FailClosed: true` denies them instead. `Timeout` bounds each call that takes no context, 100ms by default; `Wait` and `WaitN` use the caller's context.
 
+On a cluster of three masters with a replica each, a master killed under 300,000 decisions a second lost no admission: its replica had every counter. Its keys failed for `cluster-node-timeout` plus 3 to 4 seconds while the replica took over, 19s at the default 15s and 8s at 5s, and the whole cluster refused for about a second before the promotion, as `cluster-require-full-coverage` asks. A planned `CLUSTER FAILOVER` gave no error. Replication is asynchronous, so over a network a crash can lose the admissions of the last few milliseconds. A node with no replica and no persistence starts with empty counters after a restart.
+
+## Memory
+
+Redis memory a key takes, with its TTL, over 100,000 keys:
+
+| Algorithm | Bytes a key |
+|-----------|------------:|
+| Token bucket | 150 |
+| Leaky bucket | 157 |
+| Sliding window | 130, plus about 10 for each request in the window |
+
+The buckets keep two numbers whatever the burst. The sliding window keeps the time of every request in its window, so a full window of 1000 takes about 10 KB. A million clients take about 150 MB with a bucket and about 10 GB with full windows of 1000.
+
 ## Benchmarks
 
 `Allow` over 1000 keys against Redis 7.4 on an Apple M5, the median of three runs. The benchmark runs in the Redis container, so Docker's port forwarding, which adds about 180 µs a call, is not in the numbers.
@@ -60,6 +74,12 @@ A cluster of three masters:
 | 64 | 2.7 µs | 2.7 µs | 3.3 µs |
 
 Time per call, so lower is better. One goroutine waits a round trip per call. A decision takes Redis about 5 µs of CPU, by `INFO commandstats`, so one node tops out near 200,000 decisions a second; 64 goroutines get 155,000 to 190,000. A cluster spreads the keys over its masters, and three get 300,000 to 370,000.
+
+A key lives on one node, so one hot key, such as `Get("")`, gets one node's share on a cluster too: 200,000 to 250,000 decisions a second with 64 goroutines when all pass, up to 355,000 when most are denied, since a denial writes nothing.
+
+Over a network each decision adds one round trip to its request. With 0.25 ms added each way by `tc netem`, one goroutine took 780 µs a call, and a node served as many calls as were in flight per round trip: 75,000 a second with 64 goroutines, 210,000 with 256.
+
+A decision allocates 8 or 9 times, up to 760 bytes: 5 for the context of `Timeout`, 2 for `Get` and the rest for the reply. The core allocates nothing.
 
 ```bash
 KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench Allow -cpu 1,16,64 -count 3
@@ -85,7 +105,18 @@ The same four commands as the token bucket's script, on the same node, the media
 | 16 | 5.7 µs | 9.2 µs |
 | 64 | 3.7 µs | 8.1 µs |
 
-One goroutine waits the same round trip with either client. With 16 goroutines rueidis serves 1.6 times as many scripts, with 64 2.2 times. The comparison lives in [frameworktest](../frameworktest/redisclients_test.go), so go-redis stays out of this module's dependencies:
+One goroutine waits the same round trip with either client. With 16 goroutines rueidis serves 1.6 times as many scripts, with 64 2.2 times.
+
+The gain shows when Redis is the limit. With 0.25 ms of `tc netem` each way, both clients wait on the network alike up to 64 goroutines:
+
+| Goroutines | rueidis v1.0.74 | go-redis v9.24 |
+|-----------:|----------------:|---------------:|
+| 1 | 795 µs | 812 µs |
+| 16 | 45 µs | 44 µs |
+| 64 | 11.8 µs | 11.7 µs |
+| 256 | 3.6 µs | 9.9 µs |
+
+The comparison lives in [frameworktest](../frameworktest/redisclients_test.go), so go-redis stays out of this module's dependencies:
 
 ```bash
 cd frameworktest && KAZRL_REDIS_ADDR=localhost:6379 go test -run '^$' -bench RedisClients -cpu 1,16,64 -count 3
